@@ -1,7 +1,7 @@
 {
-  "name": "rl_csi300_pool20",
+  "name": "alphagen_csi500_pool100",
   "script": "scripts/rl.py",
   "data_dir": "~/.qlib/qlib_data/cn_data",
   "seeds": [0, 1, 2, 3, 4],
-  "args": {"instruments": "csi300", "pool_capacity": 20}
+  "args": {"instruments": "csi500", "pool_capacity": 100}
 }

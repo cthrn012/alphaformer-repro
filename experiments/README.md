@@ -8,4 +8,6 @@ upstream script as `--key=value`, and it runs once per entry in `seeds`.
 does not change which data the run reads.
 
 `smoke.json` is a one-rollout pipeline check. Its numbers mean nothing.
-`rl_csi300_pool20.json` uses a starting seed list; match it to the target table.
+`alphagen_csi300_pool100.json` and `alphagen_csi500_pool100.json` use the paper's
+seeds and pool size. Do not report them against Tables 1 and 2 yet: upstream's
+date splits still differ from the paper's (see the main README).
