@@ -1,7 +1,5 @@
 # AlphaFormer reproduction
 
-Private research repo for work with Prof. Chen. Keep it private until Prof. Chen
-says otherwise.
 
 The goal is to reproduce results from
 [AlphaFormer: End-to-End Symbolic Regression of Alpha Factors with Transformers](https://proceedings.mlr.press/v328/huang26a.html)
