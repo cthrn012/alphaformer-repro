@@ -1,0 +1,7 @@
+{
+  "name": "smoke",
+  "script": "scripts/rl.py",
+  "data_dir": "~/.qlib/qlib_data/cn_data",
+  "seeds": [0],
+  "args": {"instruments": "csi300", "pool_capacity": 10, "steps": 2048}
+}

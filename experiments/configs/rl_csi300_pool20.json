@@ -1,0 +1,7 @@
+{
+  "name": "rl_csi300_pool20",
+  "script": "scripts/rl.py",
+  "data_dir": "~/.qlib/qlib_data/cn_data",
+  "seeds": [0, 1, 2, 3, 4],
+  "args": {"instruments": "csi300", "pool_capacity": 20}
+}

@@ -1,0 +1,3 @@
+[submodule "third_party/alphagen"]
+	path = third_party/alphagen
+	url = https://github.com/ICT-FinD-Lab/alphagen.git

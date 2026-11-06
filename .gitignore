@@ -1,0 +1,8 @@
+# Heavy or regenerable; small manifests live in results/ and are tracked
+runs/
+data/
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+.env
