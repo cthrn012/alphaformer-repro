@@ -1,0 +1,15 @@
+{
+  "name": "semis_4h",
+  "script": "../../tools/rl_semis.py",
+  "seeds": [0, 1, 2],
+  "data_dir": "~/.qlib/qlib_data/us_semis_4h",
+  "args": {
+    "qlib_dir": "~/.qlib/qlib_data/us_semis_4h",
+    "instruments": "semis",
+    "pool_capacity": 10,
+    "steps": 200000,
+    "test_start": "2026-01-01",
+    "horizon": 1,
+    "device": "cpu"
+  }
+}
