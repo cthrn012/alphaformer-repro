@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 CSV_FIELDS = [
     "run_id", "config", "seed", "status", "ic_mean", "rank_ic_mean",
     "repo_commit", "repo_dirty", "alphagen_commit", "alphagen_dirty",
-    "data_fingerprint", "started_at", "finished_at",
+    "data_fingerprint", "started_at", "finished_at", "runtime_seconds",
 ]
 
 
@@ -112,10 +112,12 @@ def run_seed(config, config_path, seed, root=ROOT, dry_run=False):
                                  stderr=subprocess.STDOUT)
     log_text = (run_dir / "stdout.log").read_text(errors="replace")
     metrics = parse_metrics(log_text)
+    finished = datetime.now(timezone.utc)
     manifest.update(
         status="ok" if process.returncode == 0 else "failed",
         exit_code=process.returncode,
-        finished_at=datetime.now(timezone.utc).isoformat(),
+        finished_at=finished.isoformat(),
+        runtime_seconds=round((finished - now).total_seconds(), 1),
         metrics=metrics,
         packages=pip_freeze(command[0]),
     )

@@ -1,0 +1,17 @@
+{
+  "name": "first_run_tiny",
+  "script": "../../tools/rl_repro.py",
+  "data_dir": "~/.qlib/qlib_data/cn_data_baostock_index",
+  "seeds": [0],
+  "args": {
+    "instruments": "csi300",
+    "pool_capacity": 10,
+    "steps": 8192,
+    "train_start": "2019-07-01",
+    "train_end": "2021-06-30",
+    "test_start": "2021-07-01",
+    "test_end": "2022-06-30",
+    "data_dir": "~/.qlib/qlib_data/cn_data_baostock_index",
+    "device": "cpu"
+  }
+}
