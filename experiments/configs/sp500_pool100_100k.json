@@ -1,0 +1,21 @@
+{
+  "name": "sp500_pool100_100k",
+  "script": "../../tools/rl_repro.py",
+  "data_dir": "~/.qlib/qlib_data/us_sp500_1d",
+  "seeds": [
+    1,
+    2
+  ],
+  "args": {
+    "instruments": "sp500",
+    "pool_capacity": 100,
+    "steps": 100000,
+    "train_start": "2012-01-01",
+    "train_end": "2021-12-31",
+    "test_start": "2022-01-01",
+    "test_end": "2026-09-30",
+    "data_dir": "~/.qlib/qlib_data/us_sp500_1d",
+    "device": "cpu",
+    "learning_rate": 0.001
+  }
+}

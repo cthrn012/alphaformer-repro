@@ -83,6 +83,28 @@ takes both prices and index membership from Baostock:
 
 ## Runs
 
+### 2026-11-20: S&P 500 scoreboard (baselines done, AlphaGen running)
+
+Same data, target (20-day return) and test period (2022-01-03 to 2026-09-30) for all.
+Baselines use Alpha158 features, train 2012–2019, validation 2020–2021.
+
+| Method | Test IC % mean (std) | Test Rank IC % mean (std) | Seeds | Notes |
+| --- | --- | --- | --- | --- |
+| LightGBM | 4.07 (0.10) | 1.52 (0.12) | 0,1,2 | Table 11 settings, 1000 rounds, no early stopping |
+| XGBoost | 4.02 (0.14) | 1.60 (0.08) | 0,1,2 | same |
+| MLP | 4.33 (1.02) | 1.52 (0.63) | 0,1,2 | best validation loss after epoch 1 in every seed |
+| AlphaGen pool 100 | _running_ | | 0 (200k steps), 1–2 (100k steps) | lr 0.001, train 2012–2021 |
+
+- With early stopping on 2020–2021, LightGBM and XGBoost stopped after 4–5 trees
+  (test IC 2.9% and 2.8%). Validation 2020–2021 (COVID) behaves unlike 2012–2019.
+- AlphaGen seeds differ in budget: seed 0 runs 200k steps, seeds 1–2 were cut to
+  100k to save time (`sp500_pool100_100k.json`). Score seed 0's 100k-step checkpoint
+  too before averaging.
+- AlphaGen cannot use the Mac GPU: it uses float64, which MPS does not support.
+  CPU runs at about 500 steps per minute with pool 100.
+- AlphaGen's test IC has been looked at during training, so the final numbers are
+  not a clean held-out result. Tune any further changes on a validation period.
+
 ### 2026-11-20: S&P 500 dataset
 
 - `data_scripts/fetch_sp500_yahoo.py` (yfinance 1.8.0, separate Python 3.12 env):
