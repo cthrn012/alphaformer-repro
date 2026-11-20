@@ -1,0 +1,136 @@
+# Reproduction log
+
+Running AlphaGen as the baseline for reproducing AlphaFormer (Huang et al., CPAL 2026).
+Newest entries first. Each run's command, packages, commits and seed are also in
+`results/manifests/<run_id>.json`, and one row per run is in `results/runs.csv`.
+
+## Status for Thursday
+
+| Step | Status |
+| --- | --- |
+| 1. Environment | Done. `./setup.sh` builds it from `requirements.lock.txt` |
+| 2. Data | **Blocked.** Baostock blacklisted this machine during the fetch (see Runs) |
+| 3. Tiny run | Not run yet. Needs data. Config ready: `experiments/configs/first_run_tiny.json` |
+| 4. Paper comparison | Not started |
+
+## Fixed facts
+
+| Item | Value |
+| --- | --- |
+| AlphaGen commit | `259687e8f316994426416c530a94842a2fe6405e` (submodule, unmodified) |
+| Machine | Apple Silicon Mac, arm64, 18 cores, 36 GB RAM, no CUDA. Runs use CPU |
+| Python | 3.8.20 (installed by uv) |
+| Key packages | torch 2.0.1, pyqlib 0.9.6, stable-baselines3 2.0.0, sb3-contrib 2.0.0, numpy 1.23.5, pandas 1.5.3, baostock 0.9.4 |
+| Full pin list | `requirements.lock.txt` |
+
+## Environment: what differs from upstream and why
+
+AlphaGen's README pins no Python version. Its `requirements.txt` cannot be
+installed as written on this machine, or in some cases on any machine:
+
+| Upstream | Used here | Why |
+| --- | --- | --- |
+| `qlib==0.0.2.dev20` | `pyqlib==0.9.6` | The upstream pin is an **unrelated 14 KB PyPI package** from 2018 ("Q Engineering"). Microsoft Qlib is published as `pyqlib`. 0.9.6 is the first release with Apple Silicon wheels |
+| `baostock==0.8.8` | `baostock==0.9.4` | 0.8.8 is hardwired to `www.baostock.com:10030`, which no longer answers. 0.9.x uses `public-api.baostock.com` |
+| `numpy==1.20.1`, `pandas==1.2.4`, `matplotlib==3.3.4` | 1.23.5, 1.5.3, 3.7.5 | No arm64 wheels for the old versions. These are the newest versions that keep Python 3.8 and pandas 1.x behaviour |
+| none | `tokentrim`, `dataclasses-json` | Imported by `alphagen_llm` and needed to import `scripts/rl.py`, but missing from upstream's list |
+| conda env | uv venv in `.venv` | conda is not installed here. Pinned packages are the same either way |
+
+## Code: what differs from upstream `scripts/rl.py`
+
+`tools/rl_repro.py` reuses upstream's classes and callback unchanged. It only turns
+hard-coded values into arguments:
+
+| Setting | Upstream | `tools/rl_repro.py` |
+| --- | --- | --- |
+| Device | `cuda:0` | argument, `cpu` here |
+| Data path | `~/.qlib/qlib_data/cn_data` | argument |
+| Date splits | train 2012–2021, test 2022-01 to 2023-06 in 3 parts | arguments, one test period |
+| Learning rate | SB3 default 3e-4 | argument. **The paper's Table 11 says 0.001** |
+| Budget | PPO timesteps (one token each) | timesteps, plus optional `max_factors` |
+| Expression printing | on | off (no effect on results) |
+
+"Factors" in the paper (60,000 for AlphaGen) is taken here to mean `pool.eval_cnt`,
+the number of valid, new expressions scored. The paper does not define it for
+AlphaGen.
+
+## Data
+
+Upstream's README says to take index metadata from the official Qlib dataset and
+prices from Baostock. The official Qlib download now returns HTTP 409, and Qlib's
+README says it is "disabled temporarily". So `data_scripts/fetch_baostock_index.py`
+takes both prices and index membership from Baostock:
+
+- Fetches only stocks that were in the index during the window, including later
+  delisted ones. Upstream fetches all A-shares with 40 workers.
+- Each stock goes through upstream's own `_download_stock_data_job`, so the
+  adjustment matches (back-adjusted, rescaled at 2009-01-01, volume divided by the
+  factor, vwap = amount / volume).
+- Membership is sampled on 1 January and 1 July, so changes can show up to about
+  three weeks late.
+- Baostock sometimes hangs without a timeout or resets the connection. The script
+  uses hard deadlines and retries, and resumes where it stopped.
+
+## Mismatches with the paper
+
+| # | Issue | Effect |
+| --- | --- | --- |
+| 1 | Paper trains from 2004-01-01, but **Baostock has no CSI300 membership before 2006-07-01**, and the index launched in April 2005 | The 2004–2006 part of the paper's training window cannot be rebuilt from this source. Ask the authors |
+| 2 | Paper learning rate 0.001 vs upstream 3e-4 | Use 0.001 for paper-comparison runs |
+| 3 | Paper's AlphaGen budget is "60,000 factors", upstream counts timesteps | Use `max_factors=60000` for paper runs |
+| 4 | Paper does not name its data source | Ours is Baostock; differences in adjustment or membership could move IC |
+| 5 | Backtest period: text says 2022, Figure 4 spans 2018–2023 | Backtest metrics not attempted yet |
+
+## Runs
+
+### 2026-11-20: S&P 500 dataset
+
+- `data_scripts/fetch_sp500_yahoo.py` (yfinance 1.8.0, separate Python 3.12 env):
+  today's 503 S&P 500 members, daily, 2011-01-03 to 2026-11-19, 0 missing.
+- `data_scripts/dump_qlib.py` converts with upstream's `DumpDataAll` into
+  `~/.qlib/qlib_data/us_sp500_1d`, instruments `sp500`.
+- `tools/check_data.py`: 435–503 stocks with prices per day, no nulls. OK.
+- Caveats: **survivorship bias** (current members only; removed companies are
+  missing), vwap is the typical price (H+L+C)/3 because Yahoo has no VWAP, prices
+  are split- and dividend-adjusted.
+- `tools/diagnose_factors.py`, train 2012–2021, test 2022-01 to 2026-10, 20-day
+  horizon: the random-factor noise band is ±0.15% (vs ±4.5% for the 10 semis).
+  Low volatility (test IC -6.9%) and price level (-4.1%, t=-2.9) are measurable.
+- Split used for training: train 2012-01-01 to 2021-12-31, test 2022-01-01 to
+  2026-09-30 (upstream needs 30 trading days after the test end).
+
+### 2026-11-20: Why the US semis runs (Nov 18–19) look bad
+
+The 11 `semis_*` runs (AlphaGen on 10 US semiconductor stocks, 1-bar horizon) have
+test IC between -3.9% and +2.9%, mean about -1%. Diagnosis
+(`tools/diagnose_factors.py`, on `us_semis_1d_long`):
+
+- **The test cannot tell a good factor from a random one.** A random-noise factor
+  scores a test IC within ±4.5% in 95% of draws (10 stocks, ~220 test days). Every
+  run lands inside that band. The paper uses 300–500 stocks per day.
+- **Textbook factors are also inside the noise band** (20/60-day momentum, 5-day
+  reversal, low volatility: test |IC| at most 4.7%, t below 1.5).
+- **Training rewards stock identity.** The strongest in-sample signal is the raw
+  price level (train IC -12.9% at 20 days, t=-4.3), and it vanishes in test. The
+  RL pools are full of price-level formulas (`Max($open,10d)`, `Div(-10,$open)`),
+  so the agent memorizes which of the 10 stocks rose in training.
+- **Severe overfitting.** Train ensemble IC 18.3% vs test 0.45% (semis_1d s0).
+- Prices are split-adjusted (checked NVDA 2021 and 2024, AVGO 2024), so that is
+  not the cause.
+
+Conclusion: tuning the RL (steps, learning rate, pool size) cannot fix this. The
+universe has to be much wider, and the horizon should match the paper (20 days).
+
+### 2026-11-08: Baostock fetch for the tiny window (blocked)
+
+- Command: `fetch_baostock_index.py --start 2019-01-01 --end 2022-07-01 --workers 6`
+- Membership: 455 unique CSI300 stocks over 2019-01 to 2022-07 (8 sample dates).
+- 25 of 455 stocks downloaded, then every request returned error 10001011,
+  `黑名单用户，请与管理员联系` ("blacklisted user, contact the administrator").
+- Likely cause: upstream's `_query_as_data_frame` retries 20 times per query, and
+  my script retried that up to 6 times across 6 workers, so failures caused bursts
+  of requests. The script now stops at the first block, uses 2 workers, and allows
+  2 upstream retries.
+- The 25 finished stocks are kept in `data/baostock/k_data/`.
+- Earlier, on 2026-11-06, Baostock also hung without a timeout and reset
+  connections several times, so it is unreliable as a bulk source from here.

@@ -52,6 +52,7 @@ class RunExperimentTest(unittest.TestCase):
         self.assertEqual(rows[0]["status"], "ok")
         self.assertEqual(rows[0]["ic_mean"], "0.03")
         self.assertEqual(rows[0]["data_fingerprint"], manifest["data_fingerprint"])
+        self.assertEqual(float(rows[0]["runtime_seconds"]), manifest["runtime_seconds"])
 
     def test_failed_run_is_still_recorded(self):
         (self.upstream / "fake.py").write_text("import sys; sys.exit(3)")
