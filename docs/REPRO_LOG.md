@@ -83,6 +83,29 @@ takes both prices and index membership from Baostock:
 
 ## Runs
 
+### 2026-11-21: Switched the CPU to intraday semis (S&P 500 paused)
+
+- **S&P 500 AlphaGen stopped** at seed 0, 38,912 of 51,200 steps (checkpoint
+  `runs/20261120T093006_sp500_pool100_s0/out/checkpoints/38912_steps_pool.json`,
+  test IC 6.12%, Rank IC 1.32%). Seeds 1–2 never started. The Mac slept for ~17.5 h
+  on battery with the lid closed; `caffeinate` cannot prevent that.
+- **Why intraday semis:** the semis question (`~/Documents/semis-research`) is about
+  1-minute-derived bars for 10 chip stocks. The earlier "unmeasurable" verdict was
+  for daily bars only. On 1-hour bars (1,546 test bars) the random-factor noise band
+  is **±1.6%** (`tools/diagnose_factors.py`, 200 draws), vs ±4.5% daily. 5-minute
+  bars have 17,237 test bars.
+- New Qlib folders from `semis-research/convert_to_qlib.py`: `us_semis_1h`
+  (3,569 bars), `us_semis_5min` (39,756 bars), synthetic calendars.
+- Configs `semis_1h.json`, `semis_5min.json`: pool 10, 200k steps (upstream default
+  for pool 10), horizon 1 bar, test from 2026-01-01, seeds 0–4. Train is
+  2024-11 to 2025-12. About 300 steps/s on 1h bars, so a seed takes minutes.
+- **Mismatch with `semis-research` baselines:** there the last bar of each day is
+  dropped so no target crosses the overnight gap; here AlphaGen's target does cross
+  it on that bar. Baselines report Rank IC; AlphaGen prints IC and Rank IC.
+- Baseline Rank IC to beat on test (from `semis-research/results/baselines.csv`):
+  1h 1-bar reversal 1.77% (t=1.7); 5min 1-bar reversal 2.32% (t=8.1), but net
+  Sharpe after costs is negative at every intraday size.
+
 ### 2026-11-20: S&P 500 scoreboard (baselines done, AlphaGen running)
 
 Same data, target (20-day return) and test period (2022-01-03 to 2026-09-30) for all.
