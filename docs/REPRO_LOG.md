@@ -93,15 +93,18 @@ Baselines use Alpha158 features, train 2012–2019, validation 2020–2021.
 | LightGBM | 4.07 (0.10) | 1.52 (0.12) | 0,1,2 | Table 11 settings, 1000 rounds, no early stopping |
 | XGBoost | 4.02 (0.14) | 1.60 (0.08) | 0,1,2 | same |
 | MLP | 4.33 (1.02) | 1.52 (0.63) | 0,1,2 | best validation loss after epoch 1 in every seed |
-| AlphaGen pool 100 | _running_ | | 0 (200k steps), 1–2 (100k steps) | lr 0.001, train 2012–2021 |
+| AlphaGen pool 100 | _running_ | | 0,1,2 (51,200 steps each) | lr 0.001, train 2012–2021 |
 
 - With early stopping on 2020–2021, LightGBM and XGBoost stopped after 4–5 trees
   (test IC 2.9% and 2.8%). Validation 2020–2021 (COVID) behaves unlike 2012–2019.
-- AlphaGen seeds differ in budget: seed 0 runs 200k steps, seeds 1–2 were cut to
-  100k to save time (`sp500_pool100_100k.json`). Score seed 0's 100k-step checkpoint
-  too before averaging.
+- AlphaGen budget cut to 50k steps per seed (PPO rounds up to 51,200). Seed 0 was
+  started with `sp500_pool100.json` (200k) and stopped by hand at its 51,200-step
+  checkpoint; seeds 1–2 use `sp500_pool100_50k.json`. Score seed 0 from
+  `out/checkpoints/51200_steps_pool.json`. The 100k config was never run.
 - AlphaGen cannot use the Mac GPU: it uses float64, which MPS does not support.
-  CPU runs at about 500 steps per minute with pool 100.
+  On CPU it runs at about 85 steps per minute once the pool fills (~10 h per
+  50k-step seed). The Mac slept for ~6 h overnight and paused training; runs now
+  go under `caffeinate -is`.
 - AlphaGen's test IC has been looked at during training, so the final numbers are
   not a clean held-out result. Tune any further changes on a validation period.
 
