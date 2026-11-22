@@ -1,0 +1,56 @@
+{
+  "version": "2.0.0",
+  "inputs": [
+    {
+      "id": "config",
+      "type": "pickString",
+      "description": "Experiment config to run",
+      "options": [
+        "experiments/configs/sp500_smoke.json",
+        "experiments/configs/sp500_pool100_50k.json",
+        "experiments/configs/sp500_pool100.json",
+        "experiments/configs/first_run_tiny.json"
+      ],
+      "default": "experiments/configs/sp500_smoke.json"
+    }
+  ],
+  "tasks": [
+    {
+      "label": "Training: show progress",
+      "type": "shell",
+      "command": "${workspaceFolder}/.venv/bin/python tools/progress.py sp500_pool100",
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    },
+    {
+      "label": "Training: follow live log",
+      "type": "shell",
+      "command": "tail -n 40 -F \"$(ls -d runs/*/ | tail -1)stdout.log\"",
+      "isBackground": true,
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated" }
+    },
+    {
+      "label": "Training: TensorBoard",
+      "type": "shell",
+      "command": "${workspaceFolder}/.venv/bin/tensorboard --logdir runs --port 6006",
+      "isBackground": true,
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated" }
+    },
+    {
+      "label": "Run experiment (pick config)",
+      "detail": "Starts a new training run. Check nothing else is training first: it would share the CPU.",
+      "type": "shell",
+      "command": "caffeinate -is ${workspaceFolder}/.venv/bin/python tools/run_experiment.py ${input:config}",
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated" }
+    },
+    {
+      "label": "Data: sanity check",
+      "type": "shell",
+      "command": "${workspaceFolder}/.venv/bin/python tools/check_data.py --data-dir ~/.qlib/qlib_data/us_sp500_1d --index sp500 --start 2012-01-01 --end 2026-09-30",
+      "problemMatcher": []
+    }
+  ]
+}
