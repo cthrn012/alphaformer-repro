@@ -21,6 +21,7 @@ import torch
 from sb3_contrib.ppo_mask import MaskablePPO
 
 from alphagen.data.expression import Feature, Ref
+from alphagen.data.parser import parse_expression
 from alphagen.models.linear_alpha_pool import MseAlphaPool
 from alphagen.rl.env.wrapper import AlphaEnv
 from alphagen.rl.policy import LSTMSharedNet
@@ -54,12 +55,18 @@ def main(
     data_dir: str = "~/.qlib/qlib_data/cn_data",
     device: str = "cpu",
     learning_rate: float = 3e-4,
+    resume_from: Optional[str] = None,
 ):
     """
     :param random_seeds: One seed; named to match tools/run_experiment.py
     :param steps: Total PPO timesteps (one token per step)
     :param max_factors: Stop after this many evaluated expressions, if set
     :param learning_rate: 3e-4 is what upstream gets from the SB3 default
+    :param resume_from: Checkpoint prefix such as runs/<id>/out/checkpoints/38912_steps.
+        Loads <prefix>.zip (PPO weights and optimizer) and <prefix>_pool.json (formulas
+        and weights), then trains until `steps` in total. Random-number state and the
+        pool's eval_cnt are not restored, so a resumed run is not bit-identical to an
+        uninterrupted one.
     """
     seed = int(random_seeds)
     started = time.time()
@@ -85,17 +92,28 @@ def main(
     env = AlphaEnv(pool=pool, device=torch_device, print_expr=False)
     callback = BudgetCallback(save_path="./out/checkpoints", test_calculators=[test],
                               verbose=1, max_factors=max_factors)
-    model = MaskablePPO(
-        "MlpPolicy", env,
-        policy_kwargs=dict(
-            features_extractor_class=LSTMSharedNet,
-            features_extractor_kwargs=dict(n_layers=2, d_model=128, dropout=0.1,
-                                           device=torch_device),
-        ),
-        learning_rate=learning_rate, gamma=1., ent_coef=0.01, batch_size=128,
-        tensorboard_log="./out/tensorboard", device=torch_device, verbose=1,
-    )
-    model.learn(total_timesteps=steps, callback=callback, tb_log_name="run")
+    if resume_from:
+        resume_from = os.path.expanduser(resume_from)
+        with open(resume_from + "_pool.json") as handle:
+            saved = json.load(handle)
+        pool.force_load_exprs([parse_expression(e) for e in saved["exprs"]], saved["weights"])
+        model = MaskablePPO.load(resume_from + ".zip", env=env, device=torch_device,
+                                 tensorboard_log="./out/tensorboard")
+        print(f"[resume] {resume_from}: {model.num_timesteps} steps, pool {pool.size}")
+        model.learn(total_timesteps=max(steps - model.num_timesteps, 0), callback=callback,
+                    tb_log_name="run", reset_num_timesteps=False)
+    else:
+        model = MaskablePPO(
+            "MlpPolicy", env,
+            policy_kwargs=dict(
+                features_extractor_class=LSTMSharedNet,
+                features_extractor_kwargs=dict(n_layers=2, d_model=128, dropout=0.1,
+                                               device=torch_device),
+            ),
+            learning_rate=learning_rate, gamma=1., ent_coef=0.01, batch_size=128,
+            tensorboard_log="./out/tensorboard", device=torch_device, verbose=1,
+        )
+        model.learn(total_timesteps=steps, callback=callback, tb_log_name="run")
 
     # The pool can change after the last rollout's test, so score it once more.
     train_ic, train_rank_ic = pool.test_ensemble(train)

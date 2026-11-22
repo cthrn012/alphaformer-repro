@@ -83,6 +83,24 @@ takes both prices and index membership from Baostock:
 
 ## Runs
 
+### 2026-11-22: Semis results so far; S&P 500 queued to resume
+
+Test 2026-01-02 to 2026-11-17, pool 10, 200k steps, next-bar target.
+
+| Bars | Seeds | Test IC % | Test Rank IC % | Reversal baseline Rank IC % |
+| --- | --- | --- | --- | --- |
+| 1h | 0–4 done | -0.08 (mean; -1.20 to 0.42) | 0.10 (mean; -0.72 to 0.35) | 1.77 |
+| 5min | 0 done, 1–4 running | 3.45 (seed 0) | 3.40 (seed 0) | 2.32 |
+
+- 1h: inside the ±1.6% noise band in every seed; train IC ~7%. Overfits.
+- 5min: seed 0 clearly above the baseline; train IC 5.18% vs test 3.45%. Still to do:
+  score without the overnight bar and after trading costs, as the baselines do.
+- `tools/rl_repro.py --resume_from=<checkpoint prefix>` reloads PPO weights,
+  optimizer and the saved pool, then trains to `steps`. RNG state and `eval_cnt`
+  are not restored. Tested on 1h semis (2,048 → 4,096 steps).
+- Queued after semis: `sp500_pool100_50k_s0_resume.json` (seed 0 from 38,912 to
+  51,200 steps), then `sp500_pool100_50k.json` (seeds 1–2).
+
 ### 2026-11-21: Switched the CPU to intraday semis (S&P 500 paused)
 
 - **S&P 500 AlphaGen stopped** at seed 0, 38,912 of 51,200 steps (checkpoint
