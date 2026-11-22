@@ -83,6 +83,42 @@ takes both prices and index membership from Baostock:
 
 ## Runs
 
+### 2026-11-22: Running 5-minute bars with a 1-hour target
+
+- `semis_5min_h12.json`: same as `semis_5min.json` but `horizon: 12` (next 12 bars
+  = 1 hour), seeds 0–4. Run with `OMP_NUM_THREADS=3` alongside S&P 500 seed 2.
+- Goal: a slower-moving signal that trades less, to raise the breakeven cost above
+  the 1-bar runs' ~0.38 bp per unit of turnover.
+- `tools/score_semis.py --horizon 12 --name semis_5min_h12` scores it: target is the
+  12-bar return within the day, trades every 12 bars (6 per day), t from
+  non-overlapping bars, reversal over 1 and 12 bars as baselines. At `--horizon 1`
+  it reproduces the table below exactly.
+
+### 2026-11-22: 5-minute semis scored like the baselines (overnight excluded, costs)
+
+`tools/score_semis.py` loads each run's final pool, builds the ensemble signal on the
+test bars (2026-01-02 to 2026-11-17, 17,017 bars) and scores it with
+`semis-research/baseline_reversal.py`'s own functions: no target on each day's last
+bar, long top 3 / short bottom 3 each bar, cost in bp per unit of turnover. Check: it
+reproduces the reversal baseline (Rank IC 2.315%, t 8.11, net Sharpe at 2 bp -34.3).
+Output: `results/semis_5min_scored.csv`.
+
+| Signal | Rank IC % (t) | Gross Sharpe | Net Sharpe 0.5 / 1 / 2 bp | Turnover per bar | Gross bp per bar |
+| --- | --- | --- | --- | --- | --- |
+| 1-bar reversal | 2.32 (8.1) | 3.05 | -6.3 / -15.6 / -34.3 | 2.79 | 0.46 |
+| AlphaGen, 5 seeds (mean) | **3.49 (12.6)**, range 3.43–3.59 | **7.12** | -2.3 / -11.8 / -30.6 | 2.65 | 1.00 |
+
+- Excluding the overnight bar changes AlphaGen's Rank IC by under 0.03 points, so the
+  overnight jump was not the source of its edge.
+- AlphaGen roughly doubles the reversal baseline's gross return per bar, with the
+  same turnover. Gross Sharpe 7.1 vs 3.1.
+- **Not tradable at these costs.** It earns about 1.0 bp per bar while turning the
+  book over 2.65 times, so it breaks even at about 0.38 bp per unit of turnover.
+  Net Sharpe is negative at 0.5 bp and above.
+- Next: lower turnover. Options: train on a longer target on 5-minute bars (e.g. the
+  next 12 bars = 1 hour), hold positions for several bars, or trade only when the
+  signal is strong. Then re-score with this script.
+
 ### 2026-11-22: Semis results so far; S&P 500 queued to resume
 
 Test 2026-01-02 to 2026-11-17, pool 10, 200k steps, next-bar target.
