@@ -44,8 +44,17 @@ up to 1 bp, but the signal gets much weaker (t ≈ 2 per seed, one seed near zer
 it still loses at 2 bp. The test period is about 10.5 months, so Sharpe differences of
 a few tenths between rows are within noise.
 
-Next I'm planning to [TBD: e.g. add a turnover penalty to the reward / try
-AlphaFormer's generator on the 5-min setup].
+Next I'm planning to add a trading-cost penalty to AlphaGen's training reward, so
+it is scored on IC net of the turnover its factors would cause rather than on IC
+alone, and see whether that finds signals that survive 2 bp on the 5-minute bars.
+
+Also, would it be possible to get access to the lab server? Each AlphaGen run takes
+about an hour and a half on my laptop, and the cost-penalty experiments will need
+several more rounds of 5 seeds, so it would help a lot to run them there. A few CPU
+cores and a few GB of disk would be plenty, and I'm happy to follow whatever usage
+rules you have. I can send my SSH public key if that helps. And could you add me to
+the Overleaf project as well? I'd like to start writing up the setup and these
+results there.
 
 Happy to go through it Thursday.
 
