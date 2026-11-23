@@ -23,6 +23,7 @@ The train period starts automatically after the first `backtrack` bars
 (AlphaGen needs that much history) and the test period ends `horizon` bars
 before the data ends (the target needs future prices).
 """
+import json
 import os
 from datetime import datetime
 from pathlib import Path
@@ -130,6 +131,11 @@ def run_single(seed, qlib_dir, instruments, pool_capacity, steps, test_start,
     )
     model.learn(total_timesteps=steps, callback=callback, tb_log_name=name_prefix)
     callback.show_pool_state()
+    # Completion marker for tools/score_semis.py, so finished runs are recognised
+    # without run_experiment.py's manifest.
+    with open("./out/done.json", "w") as handle:
+        json.dump({"steps": steps, "num_timesteps": int(model.num_timesteps),
+                   "save_path": save_path}, handle)
     print(f"[semis] saved to {save_path}")
 
 

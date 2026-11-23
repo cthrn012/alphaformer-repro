@@ -4,7 +4,9 @@ Quick update on the AlphaGen / AlphaFormer reproduction and the semis question.
 
 **1. AlphaGen reproduces on S&P 500 (daily, 20-day return target)**
 
-Train 2012–2019, valid 2020–2021, test 2022-01 to 2026-09. Mean (std) over 3 seeds.
+Test 2022-01 to 2026-09 for all. The ML baselines train on 2012–2019 (the MLP picks
+its epoch on 2020–2021); AlphaGen trains on 2012–2021 with no validation set, so it
+sees two more years of data. Mean (std) over 3 seeds.
 
 | Method | Test IC % | Test Rank IC % |
 |---|---|---|
@@ -24,7 +26,7 @@ Alpaca bars, train 2024-11 to 2025-12, test from 2026-01-01. Pool of 10 factors,
 200k steps, 5 seeds. Scored like my reversal baseline: rank IC with no overnight
 target, long-short top 3 / bottom 3, costs in bp per unit of turnover.
 
-| Setup | Rank IC % (t) | Gross Sharpe | Net Sharpe @ 0.5 / 1 / 2 bp | Break-even cost (bp) |
+| Setup | Rank IC % (t; AlphaGen: mean per-seed t) | Gross Sharpe | Net Sharpe @ 0.5 / 1 / 2 bp | Break-even cost (bp) |
 |---|---|---|---|---|
 | 1h bars, 1-bar target: AlphaGen | 0.10 (noise) | – | – | – |
 | 1h bars: 1-bar reversal | 1.77 (1.7) | – | – | – |
