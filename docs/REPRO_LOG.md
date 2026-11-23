@@ -83,6 +83,34 @@ takes both prices and index membership from Baostock:
 
 ## Runs
 
+### 2026-11-22: 5-minute bars, 1-hour target: results after costs
+
+All 5 seeds finished (200,704 steps each). Scored with
+`tools/score_semis.py --horizon 12 --name semis_5min_h12` on the same test bars as
+below (14,586 bars with a same-day 12-bar target). Output:
+`results/semis_5min_h12_scored.csv`. The scorer's Rank IC including overnight matches
+what each seed reported during training.
+
+| Signal | Rank IC % (t) | Gross Sharpe | Net Sharpe 0.5 / 1 / 2 bp | Turnover per trade | Breakeven bp |
+| --- | --- | --- | --- | --- | --- |
+| 1-bar reversal, held 12 bars | 0.96 (3.2) | 1.16 | 0.39 / -0.39 / -1.94 | 2.58 | 0.75 |
+| 12-bar reversal | 1.25 (1.3) | 1.66 | 0.89 / 0.12 / -1.43 | 2.58 | 1.08 |
+| AlphaGen, 5 seeds (mean) | 1.51 (≈1.8), range 0.23–2.25 | 1.87 | 1.24 / 0.60 / -0.67 | 1.90 | 1.48 (0.74–2.01) |
+
+Per seed Rank IC 1.68 / 2.25 / 1.75 / 0.23 / 1.62 %, gross Sharpe 2.38 / 0.96 / 2.55 /
+1.27 / 2.19, breakeven 2.01 / 0.74 / 1.96 / 1.02 / 1.67 bp.
+
+- Trading every 12 bars raises the breakeven cost from about 0.38 bp (1-bar target) to
+  about 1.5 bp, and net Sharpe stays positive at 0.5 and 1 bp on average. It is still
+  negative at 2 bp, the semis-research default.
+- The signal is much weaker per trade: t ≈ 2 per seed (non-overlapping bars), and
+  seed 3 found almost nothing. AlphaGen beats the 12-bar reversal on Rank IC in 4 of 5
+  seeds and on gross Sharpe in 3 of 5.
+- Test is about 10.5 months, so a Sharpe has a standard error of about 1. Differences
+  of a few tenths between rows are not meaningful.
+- Fixed in `score_semis.py`: it now skips runs without an "ok" manifest or whose last
+  pool is short of the configured steps (it had scored a still-training seed).
+
 ### 2026-11-22: Running 5-minute bars with a 1-hour target
 
 - `semis_5min_h12.json`: same as `semis_5min.json` but `horizon: 12` (next 12 bars

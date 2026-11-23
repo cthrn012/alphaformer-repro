@@ -33,10 +33,25 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 
 def final_pool(run):
+    """The pool a finished run ended with, or (None, reason) if it isn't finished.
+
+    run_experiment.py writes results/manifests/<run_id>.json only when a run exits,
+    so a run without an "ok" manifest is still training, crashed or was stopped.
+    """
+    manifest = ROOT / "results" / "manifests" / f"{run.name}.json"
+    if not manifest.exists():
+        return None, "no manifest (still training or stopped)"
+    record = json.load(open(manifest))
+    if record.get("status") != "ok":
+        return None, f"status {record.get('status')}"
     pools = glob.glob(str(run / "out" / "results" / "*" / "*_steps_pool.json"))
     if not pools:
-        return None, None
-    path = max(pools, key=lambda p: int(re.search(r"(\d+)_steps_pool", p).group(1)))
+        return None, "no saved pool"
+    steps = lambda p: int(re.search(r"(\d+)_steps_pool", p).group(1))
+    path = max(pools, key=steps)
+    wanted = int(record["config"]["args"].get("steps", 0))
+    if steps(path) < wanted:
+        return None, f"last pool at {steps(path)} of {wanted} steps"
     return path, json.load(open(path))
 
 
@@ -146,7 +161,8 @@ def main():
     runs = sorted(p for p in (ROOT / "runs").glob(f"*_{name}_s[0-9]") if p.is_dir())
     for run in runs:
         path, pool = final_pool(run)
-        if pool is None:
+        if path is None:
+            print(f"skipped {run.name}: {pool}", flush=True)
             continue
         exprs = [parse_expression(e) for e in pool["exprs"]]
         alpha = calc.make_ensemble_alpha(exprs, pool["weights"]).numpy()
