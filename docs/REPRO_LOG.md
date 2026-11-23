@@ -160,7 +160,7 @@ Test 2026-01-02 to 2026-11-17, pool 10, 200k steps, next-bar target.
   1h 1-bar reversal 1.77% (t=1.7); 5min 1-bar reversal 2.32% (t=8.1), but net
   Sharpe after costs is negative at every intraday size.
 
-### 2026-11-20: S&P 500 scoreboard (baselines done, AlphaGen running)
+### 2026-11-20: S&P 500 scoreboard (AlphaGen finished 2026-11-22)
 
 Same data, target (20-day return) and test period (2022-01-03 to 2026-09-30) for all.
 Baselines use Alpha158 features, train 2012–2019, validation 2020–2021.
@@ -170,7 +170,7 @@ Baselines use Alpha158 features, train 2012–2019, validation 2020–2021.
 | LightGBM | 4.07 (0.10) | 1.52 (0.12) | 0,1,2 | Table 11 settings, 1000 rounds, no early stopping |
 | XGBoost | 4.02 (0.14) | 1.60 (0.08) | 0,1,2 | same |
 | MLP | 4.33 (1.02) | 1.52 (0.63) | 0,1,2 | best validation loss after epoch 1 in every seed |
-| AlphaGen pool 100 | _running_ | | 0,1,2 (51,200 steps each) | lr 0.001, train 2012–2021 |
+| AlphaGen pool 100 | **7.07 (0.96)** | **2.05 (0.73)** | 0,1,2 (51,200 steps each) | lr 0.001, train 2012–2021. Per seed IC 6.00 / 7.87 / 7.33, Rank IC 1.28 / 2.73 / 2.15. Seed 0 resumed from 38,912 steps |
 
 - With early stopping on 2020–2021, LightGBM and XGBoost stopped after 4–5 trees
   (test IC 2.9% and 2.8%). Validation 2020–2021 (COVID) behaves unlike 2012–2019.
