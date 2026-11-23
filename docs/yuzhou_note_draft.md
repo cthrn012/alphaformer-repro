@@ -1,0 +1,50 @@
+Hi Yuzhou,
+
+Quick update on the AlphaGen / AlphaFormer reproduction and the semis question.
+
+**1. AlphaGen reproduces on S&P 500 (daily, 20-day return target)**
+
+Train 2012–2019, valid 2020–2021, test 2022-01 to 2026-09. Mean (std) over 3 seeds.
+
+| Method | Test IC % | Test Rank IC % |
+|---|---|---|
+| LightGBM | 4.07 (0.10) | 1.52 (0.12) |
+| XGBoost | 4.02 (0.14) | 1.60 (0.08) |
+| MLP | 4.33 (1.02) | 1.52 (0.63) |
+| AlphaGen, pool 100 | **7.07 (0.96)** | **2.05 (0.73)** |
+
+AlphaGen beats the ML baselines on IC in every seed; on Rank IC only on average
+(seed 0 is below them). Caveats: current S&P 500 members only (survivorship bias),
+50k steps per seed rather than the paper's budget, and seed 0 was resumed from a
+checkpoint.
+
+**2. Semis intraday (NVDA AMD AVGO INTC QCOM TXN MU AMAT LRCX KLAC)**
+
+Alpaca bars, train 2024-11 to 2025-12, test from 2026-01-01. Pool of 10 factors,
+200k steps, 5 seeds. Scored like my reversal baseline: rank IC with no overnight
+target, long-short top 3 / bottom 3, costs in bp per unit of turnover.
+
+| Setup | Rank IC % (t) | Gross Sharpe | Net Sharpe @ 0.5 / 1 / 2 bp | Break-even cost (bp) |
+|---|---|---|---|---|
+| 1h bars, 1-bar target: AlphaGen | 0.10 (noise) | – | – | – |
+| 1h bars: 1-bar reversal | 1.77 (1.7) | – | – | – |
+| 5min bars, 1-bar target: AlphaGen | 3.49 (≈12.6) | 7.1 | −2.3 / −11.8 / −30.6 | 0.38 |
+| 5min bars: 1-bar reversal | 2.32 (8.1) | 3.1 | −6.3 / −15.6 / −34.3 | 0.16 |
+| 5min bars, 12-bar (1h) target: AlphaGen | 1.51 (≈1.8), range 0.23–2.25 | 1.9 | 1.2 / 0.6 / −0.7 | 1.48 (0.74–2.01) |
+| 5min bars: 12-bar reversal | 1.25 (1.3) | 1.7 | 0.9 / 0.1 / −1.4 | 1.08 |
+
+On 5-minute bars AlphaGen finds a real signal that beats reversal before costs (all
+5 seeds, Rank IC 3.43–3.59%), but with a next-bar target it trades about 2.7× the book
+every bar and only breaks even at about 0.4 bp, so it is not tradable after realistic
+costs. On 1-hour bars it finds nothing. Training on a 1-hour target and rebalancing
+every 12 bars raises the break-even cost to about 1.5 bp and keeps net Sharpe positive
+up to 1 bp, but the signal gets much weaker (t ≈ 2 per seed, one seed near zero) and
+it still loses at 2 bp. The test period is about 10.5 months, so Sharpe differences of
+a few tenths between rows are within noise.
+
+Next I'm planning to [TBD: e.g. add a turnover penalty to the reward / try
+AlphaFormer's generator on the 5-min setup].
+
+Happy to go through it Thursday.
+
+Catherine
