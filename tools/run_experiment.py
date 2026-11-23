@@ -137,10 +137,15 @@ def main():
     parser.add_argument("config", type=Path)
     parser.add_argument("--dry-run", action="store_true",
                         help="print the manifests without launching anything")
+    parser.add_argument("--seeds", default=None,
+                        help="comma-separated seeds to run instead of the config's, "
+                             "e.g. to run seeds in parallel from separate shells")
     args = parser.parse_args()
     config = json.loads(args.config.read_text())
+    seeds = ([int(s) for s in args.seeds.split(",")] if args.seeds
+             else config["seeds"])
     results = [run_seed(config, args.config, seed, dry_run=args.dry_run)
-               for seed in config["seeds"]]
+               for seed in seeds]
     return 1 if any(r["status"] == "failed" for r in results) else 0
 
 

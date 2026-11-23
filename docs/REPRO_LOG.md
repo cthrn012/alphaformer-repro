@@ -189,7 +189,7 @@ Test 2026-01-02 to 2026-11-17, pool 10, 200k steps, next-bar target.
   1h 1-bar reversal 1.77% (t=1.7); 5min 1-bar reversal 2.32% (t=8.1), but net
   Sharpe after costs is negative at every intraday size.
 
-### 2026-11-20: S&P 500 scoreboard (AlphaGen finished 2026-11-22)
+### 2026-11-20: S&P 500 scoreboard (AlphaGen finished 2026-11-22; 2012–2019 rerun 2026-11-23)
 
 Same data, target (20-day return) and test period (2022-01-03 to 2026-09-30) for all.
 Baselines use Alpha158 features, train 2012–2019, validation 2020–2021.
@@ -200,7 +200,12 @@ Baselines use Alpha158 features, train 2012–2019, validation 2020–2021.
 | XGBoost | 4.02 (0.14) | 1.60 (0.08) | 0,1,2 | same |
 | MLP | 4.33 (1.02) | 1.52 (0.63) | 0,1,2 | best validation loss after epoch 1 in every seed |
 | AlphaGen pool 100 | **7.07 (0.96)** | **2.05 (0.73)** | 0,1,2 (51,200 steps each) | lr 0.001, train 2012–2021. Per seed IC 6.00 / 7.87 / 7.33, Rank IC 1.28 / 2.73 / 2.15. Seed 0 resumed from 38,912 steps |
+| AlphaGen pool 100, train 2012–2019 | **6.48 (1.16)** | 1.77 (0.62) | 0,1,2 (51,200 steps each) | Same as above but trained on the baselines' window; 2020–2021 unused. Per seed IC 5.30 / 7.62 / 6.54, Rank IC 1.06 / 2.13 / 2.12. Config `sp500_pool100_50k_train2019.json`, seeds run in parallel |
 
+- AlphaGen trained on 2012–2019 only (same window as the baselines) keeps its IC
+  lead: 6.48% vs 4.0–4.3%, every seed above. Rank IC 1.77% vs 1.5–1.6%, ahead on
+  average only (seed 0 at 1.06% is below). Two extra training years added about
+  0.6 points of IC, within one seed's spread.
 - With early stopping on 2020–2021, LightGBM and XGBoost stopped after 4–5 trees
   (test IC 2.9% and 2.8%). Validation 2020–2021 (COVID) behaves unlike 2012–2019.
 - AlphaGen budget cut to 50k steps per seed (PPO rounds up to 51,200). Seed 0 was
