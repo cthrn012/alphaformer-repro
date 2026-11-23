@@ -91,7 +91,7 @@ below (14,586 bars with a same-day 12-bar target). Output:
 `results/semis_5min_h12_scored.csv`. The scorer's Rank IC including overnight matches
 what each seed reported during training.
 
-| Signal | Rank IC % (t) | Gross Sharpe | Net Sharpe 0.5 / 1 / 2 bp | Turnover per trade | Breakeven bp |
+| Signal | Rank IC % (t; AlphaGen: mean per-seed t) | Gross Sharpe | Net Sharpe 0.5 / 1 / 2 bp | Turnover per trade | Breakeven bp |
 | --- | --- | --- | --- | --- | --- |
 | 1-bar reversal, held 12 bars | 0.96 (3.2) | 1.16 | 0.39 / -0.39 / -1.94 | 2.58 | 0.75 |
 | 12-bar reversal | 1.25 (1.3) | 1.66 | 0.89 / 0.12 / -1.43 | 2.58 | 1.08 |
@@ -103,7 +103,8 @@ Per seed Rank IC 1.68 / 2.25 / 1.75 / 0.23 / 1.62 %, gross Sharpe 2.38 / 0.96 / 
 - Trading every 12 bars raises the breakeven cost from about 0.38 bp (1-bar target) to
   about 1.5 bp, and net Sharpe stays positive at 0.5 and 1 bp on average. It is still
   negative at 2 bp, the semis-research default.
-- The signal is much weaker per trade: t ≈ 2 per seed (non-overlapping bars), and
+- The signal is much weaker per trade: t ≈ 2 per seed (non-overlapping bars; the
+  table's ≈1.8 is the average of the five per-seed t, not a t for the 5-seed mean), and
   seed 3 found almost nothing. AlphaGen beats the 12-bar reversal on Rank IC in 4 of 5
   seeds and on gross Sharpe in 3 of 5.
 - Test is about 10.5 months, so a Sharpe has a standard error of about 1. Differences
@@ -131,7 +132,7 @@ bar, long top 3 / short bottom 3 each bar, cost in bp per unit of turnover. Chec
 reproduces the reversal baseline (Rank IC 2.315%, t 8.11, net Sharpe at 2 bp -34.3).
 Output: `results/semis_5min_scored.csv`.
 
-| Signal | Rank IC % (t) | Gross Sharpe | Net Sharpe 0.5 / 1 / 2 bp | Turnover per bar | Gross bp per bar |
+| Signal | Rank IC % (t; AlphaGen: mean per-seed t) | Gross Sharpe | Net Sharpe 0.5 / 1 / 2 bp | Turnover per bar | Gross bp per bar |
 | --- | --- | --- | --- | --- | --- |
 | 1-bar reversal | 2.32 (8.1) | 3.05 | -6.3 / -15.6 / -34.3 | 2.79 | 0.46 |
 | AlphaGen, 5 seeds (mean) | **3.49 (12.6)**, range 3.43–3.59 | **7.12** | -2.3 / -11.8 / -30.6 | 2.65 | 1.00 |

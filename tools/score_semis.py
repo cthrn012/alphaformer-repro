@@ -3,7 +3,9 @@
 
     PYTHONPATH=third_party/alphagen .venv/bin/python tools/score_semis.py --bars 5min
 
-For every run of the given bar size it loads the final pool (formulas and weights),
+For every finished run of the given bar size (an out/done.json from rl_semis.py, or
+an "ok" manifest from run_experiment.py, and a pool saved at the full step count; any
+other run is listed as skipped) it loads the final pool (formulas and weights),
 computes the ensemble signal on the test bars, and scores it with the functions in
 ~/Documents/semis-research/baseline_reversal.py:
 
@@ -32,27 +34,42 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
 
-def final_pool(run):
-    """The pool a finished run ended with, or (None, reason) if it isn't finished.
+class Unfinished(Exception):
+    """A run that can't be scored yet; the message says why."""
 
-    run_experiment.py writes results/manifests/<run_id>.json only when a run exits,
-    so a run without an "ok" manifest is still training, crashed or was stopped.
+
+def pool_steps(path):
+    return int(re.search(r"(\d+)_steps_pool", path).group(1))
+
+
+def wanted_steps(run):
+    """Configured steps if the run is recorded as finished, else raise Unfinished.
+
+    rl_semis.py writes out/done.json when training ends. Older runs only have the
+    manifest run_experiment.py writes to results/manifests/<run_id>.json on exit.
     """
+    done = run / "out" / "done.json"
+    if done.exists():
+        return int(json.loads(done.read_text())["steps"])
     manifest = ROOT / "results" / "manifests" / f"{run.name}.json"
     if not manifest.exists():
-        return None, "no manifest (still training or stopped)"
-    record = json.load(open(manifest))
+        raise Unfinished("no done.json or manifest (still training or stopped)")
+    record = json.loads(manifest.read_text())
     if record.get("status") != "ok":
-        return None, f"status {record.get('status')}"
+        raise Unfinished(f"status {record.get('status')}")
+    return int(record["config"]["args"].get("steps", 0))
+
+
+def final_pool(run):
+    """(path, pool) for the pool a finished run ended with; raises Unfinished otherwise."""
+    wanted = wanted_steps(run)
     pools = glob.glob(str(run / "out" / "results" / "*" / "*_steps_pool.json"))
     if not pools:
-        return None, "no saved pool"
-    steps = lambda p: int(re.search(r"(\d+)_steps_pool", p).group(1))
-    path = max(pools, key=steps)
-    wanted = int(record["config"]["args"].get("steps", 0))
-    if steps(path) < wanted:
-        return None, f"last pool at {steps(path)} of {wanted} steps"
-    return path, json.load(open(path))
+        raise Unfinished("no saved pool")
+    path = max(pools, key=pool_steps)
+    if pool_steps(path) < wanted:
+        raise Unfinished(f"last pool at {pool_steps(path)} of {wanted} steps")
+    return path, json.loads(Path(path).read_text())
 
 
 def load_frame(qlib_dir, instruments, start, end, backtrack, horizon):
@@ -103,6 +120,8 @@ def score(signal, px, br, costs, test_start, horizon):
     slot = pd.Series(range(len(px)), index=px.index).groupby(px.index.date).cumcount()
     trade = test & (slot.values % horizon == 0)
     n_days = len(set(px.index[test].date))
+    # Rows with a target are holding periods; the rest close the book for the day.
+    held = fwd_day[trade].notna().sum(axis=1).ge(br.MIN_STOCKS)
     row = {"horizon": horizon, "n_bars": int(ic.size), "rank_ic": ic.mean(),
            "t": sample.mean() / sample.std() * np.sqrt(sample.size),
            "rank_ic_incl_overnight": ic_all.mean()}
@@ -112,7 +131,7 @@ def score(signal, px, br, costs, test_start, horizon):
         row["sharpe_gross"] = br.sharpe(gross, ppy)
         row[f"sharpe_net_{cost:g}bp"] = br.sharpe(net, ppy)
         row["turnover_per_trade"] = turnover.mean()
-        row["trades_per_day"] = len(gross) / n_days
+        row["holding_periods_per_day"] = held.sum() / n_days
         row["gross_bp_per_trade"] = 1e4 * gross.mean()
         row["breakeven_bp"] = 1e4 * gross.mean() / turnover.mean()
     return row
@@ -158,11 +177,13 @@ def main():
     if h > 1:
         rows.append(dict(name=f"reversal_{h}bar", seed="", **score(
             -(px / px.shift(h) - 1), px, br, costs, args.test_start, h)))
-    runs = sorted(p for p in (ROOT / "runs").glob(f"*_{name}_s[0-9]") if p.is_dir())
+    run_id = re.compile(rf"\d{{8}}T\d{{6}}_{re.escape(name)}_s\d+")  # <time>_<config>_s<seed>
+    runs = sorted(p for p in (ROOT / "runs").iterdir() if p.is_dir() and run_id.fullmatch(p.name))
     for run in runs:
-        path, pool = final_pool(run)
-        if path is None:
-            print(f"skipped {run.name}: {pool}", flush=True)
+        try:
+            path, pool = final_pool(run)
+        except Unfinished as reason:
+            print(f"skipped {run.name}: {reason}", flush=True)
             continue
         exprs = [parse_expression(e) for e in pool["exprs"]]
         alpha = calc.make_ensemble_alpha(exprs, pool["weights"]).numpy()
