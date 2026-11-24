@@ -83,6 +83,44 @@ takes both prices and index membership from Baostock:
 
 ## Runs
 
+### 2026-11-23: LightGBM on 5-minute semis (ML baseline vs AlphaGen)
+
+`tools/lgbm_semis.py`: Qlib Alpha158 features computed on the 5-minute bars (its 5–60
+windows are bars here), normalized on the training period, label
+`Ref($close, -h) / $close - 1` z-scored per bar. Same train bars as AlphaGen
+(2024-11-04 to 2025-12-31, 22,418 bars) and the same scorer (`score_semis.score`).
+Two variants, 3 seeds each:
+
+- **1000 rounds**: Table 11 settings as in `ml_baselines.py`, no early stopping.
+- **Early stopped**: train to 2025-10-31, stop on 2025-11-01 to 2025-12-31 (50-round
+  patience). Stopped after 14–31 rounds at h=1 and 1–4 rounds at h=12.
+
+Means over seeds (AlphaGen: 5 seeds; t for model rows is the mean per-seed t).
+
+| Horizon | Signal | Rank IC % (t) | Gross Sharpe | Net Sharpe 0.5 / 1 / 2 bp | Breakeven bp |
+| --- | --- | --- | --- | --- | --- |
+| 1 bar | 1-bar reversal | 2.31 (8.1) | 3.05 | -6.3 / -15.6 / -34.3 | 0.16 |
+| 1 bar | LightGBM, 1000 rounds | 1.07 (4.1) | 3.31 | -6.1 / -15.6 / -34.3 | 0.18 |
+| 1 bar | LightGBM, early stopped | 2.31 (8.8) | 5.58 | -4.6 / -14.7 / -34.9 | 0.28 |
+| 1 bar | AlphaGen | **3.49 (12.6)** | **7.12** | -2.3 / -11.8 / -30.6 | **0.38** |
+| 12 bars | 12-bar reversal | 1.25 (1.3) | 1.66 | 0.9 / 0.1 / -1.4 | 1.08 |
+| 12 bars | LightGBM, 1000 rounds | 0.13 (-0.8) | -0.40 | -1.3 / -2.1 / -3.8 | -0.24 |
+| 12 bars | LightGBM, early stopped | 0.09 (0.6) | 0.54 | -0.2 / -0.9 / -2.4 | 0.35 |
+| 12 bars | AlphaGen | **1.51 (1.8)** | **1.87** | 1.2 / 0.6 / -0.7 | **1.48** |
+
+Per seed Rank IC: LightGBM 1000 rounds 1.19 / 0.75 / 1.26 (h=1), -0.05 / 0.37 / 0.05
+(h=12); early stopped 2.46 / 2.29 / 2.17 (h=1), 0.47 / 0.08 / -0.30 (h=12).
+
+- AlphaGen beats LightGBM at both horizons on every metric. At h=1 the best LightGBM
+  only matches 1-bar reversal on Rank IC (higher gross Sharpe); at h=12 it finds
+  nothing, and early stopping picks 1–4 trees.
+- 1000 rounds overfits the noisy intraday label; early stopping roughly doubles h=1
+  Rank IC. The early-stopped variant trains on two fewer months than AlphaGen.
+- Caveats: Alpha158 was designed for daily bars; no hyperparameter tuning beyond
+  early stopping. AlphaGen's search printed test IC during training (not used for
+  selection, but visible).
+- Outputs: `results/semis_5min_h{1,12}_lgbm[_es]_scored.csv`.
+
 ### 2026-11-22: 5-minute bars, 1-hour target: results after costs
 
 All 5 seeds finished (200,704 steps each). Scored with
