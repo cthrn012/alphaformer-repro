@@ -56,12 +56,15 @@ def main(
     device: str = "cpu",
     learning_rate: float = 3e-4,
     resume_from: Optional[str] = None,
+    horizon: int = 20,
 ):
     """
     :param random_seeds: One seed; named to match tools/run_experiment.py
     :param steps: Total PPO timesteps (one token per step)
     :param max_factors: Stop after this many evaluated expressions, if set
     :param learning_rate: 3e-4 is what upstream gets from the SB3 default
+    :param horizon: Target is the return over the next `horizon` days (upstream: 20;
+        1 for the next-day setup of DCSA/FinD3/Hermes)
     :param resume_from: Checkpoint prefix such as runs/<id>/out/checkpoints/38912_steps.
         Loads <prefix>.zip (PPO weights and optimizer) and <prefix>_pool.json (formulas
         and weights), then trains until `steps` in total. Random-number state and the
@@ -75,7 +78,7 @@ def main(
     torch_device = torch.device(device)
 
     close = Feature(FeatureType.CLOSE)
-    target = Ref(close, -20) / close - 1
+    target = Ref(close, -int(horizon)) / close - 1
 
     def calculator(start: str, end: str) -> QLibStockDataCalculator:
         data = StockData(instrument=instruments, start_time=start, end_time=end,
@@ -120,6 +123,7 @@ def main(
     test_ic, test_rank_ic = pool.test_ensemble(test)
     summary = {
         "seed": seed,
+        "horizon": int(horizon),
         "timesteps": model.num_timesteps,
         "factors_evaluated": pool.eval_cnt,
         "pool_size": pool.size,

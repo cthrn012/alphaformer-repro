@@ -3,8 +3,8 @@
 
     .venv/bin/python tools/ml_baselines.py --models lgbm,xgb,mlp --seeds 0,1,2
 
-Features are Qlib's Alpha158. The label is the 20-day return used for AlphaGen,
-Ref($close, -20) / $close - 1. Hyperparameters follow the paper's Table 11.
+Features are Qlib's Alpha158. The label is the --horizon-day return (default 20, as
+for AlphaGen), Ref($close, -h) / $close - 1. Hyperparameters follow the paper's Table 11.
 Validation data is used only for early stopping. Test IC and Rank IC are the
 daily cross-sectional correlations averaged over test days, as in AlphaGen.
 
@@ -123,7 +123,7 @@ def load(args):
             {"class": "Fillna", "kwargs": {"fields_group": "feature"}}],
         learn_processors=[{"class": "DropnaLabel"},
                           {"class": "CSZScoreNorm", "kwargs": {"fields_group": "label"}}],
-        label=(["Ref($close, -20) / $close - 1"], ["LABEL0"]))
+        label=([f"Ref($close, -{args.horizon}) / $close - 1"], ["LABEL0"]))
     learn = handler.fetch(col_set=["feature", "label"], data_key="learn")   # z-scored label, for fitting
     infer = handler.fetch(col_set=["feature", "label"], data_key="infer")   # raw label, for scoring
     pick = lambda frame, period: frame.loc[pd.IndexSlice[period[0]:period[1], :], :]
@@ -143,6 +143,11 @@ def main():
     parser.add_argument("--seeds", default="0,1,2")
     parser.add_argument("--kernels", type=int, default=4)
     parser.add_argument("--name", default="sp500")
+    parser.add_argument("--horizon", type=int, default=20,
+                        help="label: return over the next N days (1 for the DCSA setup)")
+    parser.add_argument("--dcsa", action="store_true",
+                        help="also report ICIR, RankICIR and the TopkDropout backtest "
+                             "(tools/dcsa_eval.py); needs --horizon 1")
     parser.add_argument("--no-early-stopping", action="store_true",
                         help="train all 1000 rounds (Table 11 lists 1000 for XGBoost)")
     args = parser.parse_args()
@@ -157,6 +162,11 @@ def main():
         f"{k} {v.shape[0]} rows" for k, v in data.items()), flush=True)
     xy = {k: (v["feature"].values, v["label"].values[:, 0]) for k, v in data.items()}
     test_label = data["test"]["label"].iloc[:, 0]
+    if args.dcsa:
+        if args.horizon != 1:
+            raise SystemExit("--dcsa scores next-day returns; use --horizon 1")
+        import dcsa_eval
+        close = dcsa_eval.load_returns(args.index, args.test[0], args.test[1])
 
     rows = []
     for model in args.models.split(","):
@@ -165,15 +175,20 @@ def main():
             predict, iterations = MODELS[model](seed, xy["train"], xy["valid"])
             pred = pd.Series(predict(xy["test"][0]), index=test_label.index)
             ic, rank_ic, ic_std = daily_ic(pred, test_label)
-            rows.append(dict(model=model, seed=seed, test_ic=ic, test_rank_ic=rank_ic,
-                             ic_std=ic_std, iterations=iterations,
-                             seconds=round(time.time() - t0, 1)))
+            row = dict(model=model, seed=seed, test_ic=ic, test_rank_ic=rank_ic,
+                       ic_std=ic_std, iterations=iterations,
+                       seconds=round(time.time() - t0, 1))
+            if args.dcsa:
+                row.update(dcsa_eval.evaluate(pred, close))
+                print("    " + dcsa_eval.describe(row), flush=True)
+            rows.append(row)
             print(f"{model} seed {seed}: IC {100 * ic:.2f}%  Rank IC {100 * rank_ic:.2f}%  "
                   f"({iterations} iters, {time.time() - t0:.0f}s)", flush=True)
     out = ROOT / "results" / f"baselines_{args.name}.csv"
     pd.DataFrame(rows).to_csv(out, index=False)
-    summary = pd.DataFrame(rows).groupby("model")[["test_ic", "test_rank_ic"]].agg(["mean", "std"])
-    print((100 * summary).round(2).to_string())
+    cols = ["test_ic", "test_rank_ic"] + (dcsa_eval.SUMMARY if args.dcsa else [])
+    summary = pd.DataFrame(rows).groupby("model")[cols].agg(["mean", "std"])
+    print(summary.round(4).to_string())
     print(f"wrote {out}")
 
 
