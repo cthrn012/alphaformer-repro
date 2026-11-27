@@ -6,3 +6,6 @@ __pycache__/
 *.pyc
 .DS_Store
 .env
+.venv-find3/
+third_party/FinD3/
+scratch_find3/
