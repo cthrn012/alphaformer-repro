@@ -3,6 +3,7 @@
 # sets market=NYSE, so we pass the market explicitly). Run from the repo root:
 #   GPU=0 bash tools/find3_run.sh NASDAQ            # 3 runs, 50 epochs (paper)
 #   GPU=0 EPOCHS=1 ITR=1 bash tools/find3_run.sh NASDAQ   # quick timing check
+#   GPU=0 bash tools/find3_run.sh SP500             # our S&P 500 data
 # Only GPUs 0 and 1 are ours on the lab server.
 set -euo pipefail
 MARKET=${1:-NASDAQ}
@@ -13,11 +14,13 @@ DATA_DIR=${DATA_DIR:-$PWD/data}
 OUT=$PWD/runs/find3_${MARKET}_$(date +%Y%m%dT%H%M%S)
 mkdir -p "$OUT"
 if [ "$MARKET" = NYSE ]; then E_LAYERS=1; BATCH=1; else E_LAYERS=2; BATCH=8; fi
+# NASDAQ/NYSE from tools/find3_prep.py; SP500 from tools/find3_prep_sp500.py (NASDAQ settings)
+if [ "$MARKET" = SP500 ]; then ROOT_PATH=$DATA_DIR/find3/SP500; else ROOT_PATH=$DATA_DIR/find3/NASDAQ_NYSE; fi
 
 cd third_party/FinD3
 CUDA_VISIBLE_DEVICES=$GPU ../../.venv-find3/bin/python -u run.py --graph \
   --task_name long_term_forecast --seed 2025 --is_training 1 \
-  --root_path "$DATA_DIR/find3/NASDAQ_NYSE" --data_path stock_sup/2013-01-01 \
+  --root_path "$ROOT_PATH" --data_path stock_sup/2013-01-01 \
   --enc_in 5 --dec_in 5 --c_out 5 --model_id ${MARKET} --model FinD3 --data NASDAQ \
   --target Close --features MS --seq_len 120 --label_len 0 --pred_len 1 \
   --e_layers $E_LAYERS --d_layers 1 --factor 1 --des final --itr $ITR \

@@ -12,6 +12,40 @@ index cff4782..50c4b30 100644
  from data_provider.uea import collate_fn
  from torch.utils.data import DataLoader
  
+diff --git a/data_provider/data_loader.py b/data_provider/data_loader.py
+index 179ffc0..446b3e1 100644
+--- a/data_provider/data_loader.py
++++ b/data_provider/data_loader.py
+@@ -246,7 +246,13 @@ class NASDAQ_Dataset(Dataset):
+         base_price = []
+         data_time_stamp = []
+ 
+-        if self.market_name == 'TSE':
++        split_file = os.path.join(self.root_path, self.data_path, '..', self.market_name + '_split.json')
++        if os.path.exists(split_file):  # our own markets: day counts written by tools/find3_prep_sp500.py
++            import json
++            with open(split_file) as f:
++                split = json.load(f)
++            trade_dates, valid_index, test_index = split['trade_dates'], split['valid_index'], split['test_index']
++        elif self.market_name == 'TSE':
+             trade_dates = 1188
+             valid_index = 693
+             test_index = 924
+@@ -401,7 +407,13 @@ class NASDAQ_Dataset_baseline(Dataset):
+ 
+     def __read_data__(self):
+         # read tickers' name
+-        if self.market_name == 'TSE':
++        split_file = os.path.join(self.root_path, self.data_path, '..', self.market_name + '_split.json')
++        if os.path.exists(split_file):  # our own markets: day counts written by tools/find3_prep_sp500.py
++            import json
++            with open(split_file) as f:
++                split = json.load(f)
++            trade_dates, valid_index, test_index = split['trade_dates'], split['valid_index'], split['test_index']
++        elif self.market_name == 'TSE':
+             trade_dates = 1188
+             valid_index = 693
+             test_index = 924
 diff --git a/exp/exp_basic.py b/exp/exp_basic.py
 index 63c1b2b..088cdab 100644
 --- a/exp/exp_basic.py
@@ -175,14 +209,14 @@ index e198591..62860d6 100644
                        return_last_state=False):
      """
 diff --git a/models/FinD3.py b/models/FinD3.py
-index adf1955..fc1e632 100644
+index adf1955..4273a25 100644
 --- a/models/FinD3.py
 +++ b/models/FinD3.py
 @@ -51,6 +51,12 @@ class Model(nn.Module):
          elif configs.market == 'CS300':
              self.num_nodes = 102
              self.num_edges = 612
-+        if configs.market in ('NASDAQ', 'NYSE'):
++        if configs.market not in ('CS300', 'TSE'):  # NASDAQ, NYSE and our own markets (e.g. SP500)
 +            # hard-coded counts above assume the authors' hypergraph file, which is not released;
 +            # take both from the file we build (tools/find3_prep.py)
 +            self.num_nodes, self.num_edges = np.load(os.path.join(
@@ -200,6 +234,15 @@ index adf1955..fc1e632 100644
  
          self.revin = RevIN(num_features=self.num_nodes*self.n_vars)
  
+@@ -81,7 +87,7 @@ class Model(nn.Module):
+         self.act = nn.LeakyReLU(0.01)
+ 
+         # EHGAT
+-        if configs.market == 'NASDAQ' or configs.market == 'NYSE':
++        if configs.market not in ('CS300', 'TSE'):
+             self.ehgat = EHA(path=os.path.join(configs.root_path, configs.data_path, '..', 'relation/all', configs.market + '_all_relation_train_mix.npy'),
+                              num_stocks=self.num_nodes, features=self.n_vars, d_model=self.d_model, dropout=self.dropout, hidden_dim=configs.hidden_dim,
+                              n_heads=configs.n_heads, k=configs.k, patch_len=self.patch_len, stride=self.stride, init_edges=self.num_edges, ltedge=configs.ltedge,
 diff --git a/run.py b/run.py
 index 13baf8e..deac904 100644
 --- a/run.py
