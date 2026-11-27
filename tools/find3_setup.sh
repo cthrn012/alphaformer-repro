@@ -4,8 +4,9 @@
 # 1. FinD3 code at the commit we tested, plus patches/find3.patch (fixes for the
 #    public release: missing modules, wrong import path, hard-coded sizes).
 # 2. The public NASDAQ/NYSE data (Feng et al., RSR), about 1.6 GB, into $DATA_DIR.
-# 3. A Python env with CUDA PyTorch and mamba-ssm (its CUDA kernels compile on install;
-#    this can take 10-30 minutes).
+# 3. A Python env with CUDA PyTorch and mamba-ssm. Versions are pinned to ones with
+#    prebuilt mamba-ssm / causal-conv1d wheels (torch 2.4, CUDA 12): building them
+#    from source fails when the system nvcc (13.x on the lab server) differs from torch's CUDA.
 # 4. FinD3's input folder and hypergraph (tools/find3_prep.py).
 set -euo pipefail
 DATA_DIR=${DATA_DIR:-$PWD/data}
@@ -26,10 +27,10 @@ fi
 if [ ! -x .venv-find3/bin/python ]; then
   python3 -m venv .venv-find3
   .venv-find3/bin/pip install -q --upgrade pip wheel packaging ninja
-  .venv-find3/bin/pip install -q torch
+  .venv-find3/bin/pip install -q torch==2.4.0
   .venv-find3/bin/pip install -q "numpy<2" "pandas==1.5.3" scikit-learn scipy matplotlib tqdm \
     einops thop fastdtw torch_geometric patool
-  .venv-find3/bin/pip install -q --no-build-isolation causal-conv1d mamba-ssm
+  .venv-find3/bin/pip install -q --no-build-isolation causal-conv1d==1.4.0 mamba-ssm==2.2.2
 fi
 .venv-find3/bin/python -c "import torch, mamba_ssm, selective_scan_cuda; print('torch', torch.__version__, 'cuda', torch.cuda.is_available())"
 
