@@ -1,5 +1,5 @@
 diff --git a/data_provider/data_factory.py b/data_provider/data_factory.py
-index cff4782..50c4b30 100644
+index cff4782..66cf7b2 100644
 --- a/data_provider/data_factory.py
 +++ b/data_provider/data_factory.py
 @@ -2,7 +2,8 @@ import torch
@@ -12,11 +12,34 @@ index cff4782..50c4b30 100644
  from data_provider.uea import collate_fn
  from torch.utils.data import DataLoader
  
+@@ -172,7 +173,8 @@ def data_provider(args, flag):
+                 features=args.features,
+                 target=args.target,
+                 scale=args.scale,
+-                freq=args.freq
++                freq=args.freq,
++                horizon=args.horizon
+             )
+             print(flag, len(data_set))
+             data_loader = DataLoader(
 diff --git a/data_provider/data_loader.py b/data_provider/data_loader.py
-index 179ffc0..446b3e1 100644
+index 179ffc0..43fb564 100644
 --- a/data_provider/data_loader.py
 +++ b/data_provider/data_loader.py
-@@ -246,7 +246,13 @@ class NASDAQ_Dataset(Dataset):
+@@ -201,7 +201,11 @@ class NASDAQ_Dataset(Dataset):
+     def __init__(self, root_path, market_name,
+                  flag='train', size=None,
+                  features='MS', data_path='stock_sup/2013-01-01',
+-                 target='Close', scale=True, timeenc=0, freq='d'):
++                 target='Close', scale=True, timeenc=0, freq='d', horizon=0):
++        # horizon > 0 (intraday data, our addition): the target is the return over the
++        # next `horizon` bars from the last input bar, and samples whose target would
++        # cross the close are dropped. horizon = 0 keeps FinD3's daily behaviour.
++        self.horizon = horizon
+         # size [seq_len, label_len, pred_len]
+         # info
+         if size == None:
+@@ -246,7 +250,13 @@ class NASDAQ_Dataset(Dataset):
          base_price = []
          data_time_stamp = []
  
@@ -31,7 +54,64 @@ index 179ffc0..446b3e1 100644
              trade_dates = 1188
              valid_index = 693
              test_index = 924
-@@ -401,7 +407,13 @@ class NASDAQ_Dataset_baseline(Dataset):
+@@ -330,13 +340,38 @@ class NASDAQ_Dataset(Dataset):
+         print('#base_price shape:', base_price.shape)
+         print('#data_stamp shape:', data_stamp.shape)
+         self.data_x = eod_data
++        if self.horizon > 0:
++            ground_truth, label_mask, self.starts = self._intraday_targets(
++                base_price, masks, df_stamp['date'].dt.date.values)
++            self.label_mask = label_mask
+ 
+         self.masks = masks
+         self.ground_truth = ground_truth
+         self.base_price = base_price
+         self.data_stamp = data_stamp
+ 
++    def _intraday_targets(self, price, masks, day):
++        """Return over `horizon` bars from bar r-1, stored at row r like FinD3's daily target."""
++        n, length = price.shape
++        h = self.horizon
++        gt = np.zeros((n, length), dtype=np.float32)
++        ok = np.zeros((n, length), dtype=np.float32)
++        base = np.arange(0, length - h)            # bar r-1
++        same_day = day[base] == day[base + h]
++        valid = (masks[:, base] > 0.5) & (masks[:, base + h] > 0.5) & same_day[None, :]
++        ret = price[:, base + h] / price[:, base] - 1
++        gt[:, base + 1] = np.where(valid, ret, 0.0)
++        ok[:, base + 1] = valid
++        # sample s: inputs s .. s+seq_len-1, base bar s+seq_len-1, target bar base+h
++        starts = [s for s in range(length - self.seq_len - self.pred_len + 1)
++                  if s + self.seq_len - 1 + h < length
++                  and day[s + self.seq_len - 1] == day[s + self.seq_len - 1 + h]]
++        print('#intraday samples (no overnight targets):', len(starts))
++        return gt, ok, np.array(starts)
++
+     def __getitem__(self, index):
++        if self.horizon > 0:
++            index = int(self.starts[index])
+         if self.seq_len > 16:
+             mask_seq_len = 16
+         else:
+@@ -355,6 +390,8 @@ class NASDAQ_Dataset(Dataset):
+         mask_batch = self.masks[:, index: index + self.seq_len + self.pred_len]
+         mask_batch = np.min(mask_batch, axis=1)
+         mask_batch = np.expand_dims(mask_batch, axis=1)
++        if self.horizon > 0:
++            mask_batch = mask_batch * self.label_mask[:, index + self.seq_len: index + self.seq_len + 1]
+ 
+         price_batch = self.base_price[:, r_begin - 1: r_end - 1]
+         gt_batch = self.ground_truth[:, r_begin: r_end]
+@@ -362,6 +399,8 @@ class NASDAQ_Dataset(Dataset):
+         return seq_x, seq_y, seq_x_mark, seq_y_mark, mask_batch, price_batch, gt_batch
+         # return seq_x, seq_y, seq_x_mark, seq_y_mark
+     def __len__(self):
++        if self.horizon > 0:
++            return len(self.starts)
+         return self.data_x.shape[1] - self.seq_len - self.pred_len + 1
+ 
+ class NASDAQ_Dataset_baseline(Dataset):
+@@ -401,7 +440,13 @@ class NASDAQ_Dataset_baseline(Dataset):
  
      def __read_data__(self):
          # read tickers' name
@@ -244,7 +324,7 @@ index adf1955..4273a25 100644
                               num_stocks=self.num_nodes, features=self.n_vars, d_model=self.d_model, dropout=self.dropout, hidden_dim=configs.hidden_dim,
                               n_heads=configs.n_heads, k=configs.k, patch_len=self.patch_len, stride=self.stride, init_edges=self.num_edges, ltedge=configs.ltedge,
 diff --git a/run.py b/run.py
-index 13baf8e..deac904 100644
+index 13baf8e..f35c695 100644
 --- a/run.py
 +++ b/run.py
 @@ -3,7 +3,10 @@ import os
@@ -259,3 +339,12 @@ index 13baf8e..deac904 100644
  from utils.print_args import print_args
  from utils.tools import set_seed
  import os
+@@ -55,6 +58,8 @@ if __name__ == '__main__':
+     parser.add_argument('--seq_len', type=int, default=120, help='input sequence length')
+     parser.add_argument('--label_len', type=int, default=0, help='start token length')
+     parser.add_argument('--pred_len', type=int, default=1, help='prediction sequence length')
++    parser.add_argument('--horizon', type=int, default=0,
++                        help='intraday target: return over this many bars, no overnight targets (0: daily FinD3)')
+ 
+     parser.add_argument('--max_pred_len', type=int, default=-1, help='prediction sequence length')
+     parser.add_argument('--seasonal_patterns', type=str, default='Monthly', help='subset for M4')
