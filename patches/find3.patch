@@ -309,7 +309,7 @@ index e198591..62860d6 100644
                        return_last_state=False):
      """
 diff --git a/models/FinD3.py b/models/FinD3.py
-index adf1955..4273a25 100644
+index adf1955..6853f00 100644
 --- a/models/FinD3.py
 +++ b/models/FinD3.py
 @@ -51,6 +51,12 @@ class Model(nn.Module):
@@ -343,6 +343,26 @@ index adf1955..4273a25 100644
              self.ehgat = EHA(path=os.path.join(configs.root_path, configs.data_path, '..', 'relation/all', configs.market + '_all_relation_train_mix.npy'),
                               num_stocks=self.num_nodes, features=self.n_vars, d_model=self.d_model, dropout=self.dropout, hidden_dim=configs.hidden_dim,
                               n_heads=configs.n_heads, k=configs.k, patch_len=self.patch_len, stride=self.stride, init_edges=self.num_edges, ltedge=configs.ltedge,
+@@ -546,11 +552,14 @@ class HGAT(nn.Module):
+         num_nodes = x.shape[0]
+         num_edges = hyperedge_index[1].max().item() + 1
+ 
+-        a = to_dense_adj(hyperedge_index)[0].to(self.device)  # a: [num_node x num_edges]
+-        if num_nodes > num_edges:
+-            a = a[:, :num_edges]
+-        else:
+-            a = a[:num_nodes]
++        # Incidence matrix [num_node x num_edges]. The original built a square
++        # to_dense_adj matrix of side max(nodes, edges) and sliced it; with merged
++        # batches that side is batch_size * ltedge, so memory grew with batch_size^2
++        # (64 GB at batch 64). Same values, built directly.
++        a = torch.zeros(num_nodes, num_edges, device=hyperedge_index.device)
++        a.index_put_((hyperedge_index[0], hyperedge_index[1]),
++                     torch.ones(hyperedge_index.shape[1], device=hyperedge_index.device), accumulate=True)
++        a = a.to(self.device)
+         hyperedge_attr = torch.matmul(a.T, x)
+ 
+         x2 = self.hatt1(x, hyperedge_index, hyperedge_weight, hyperedge_attr)  # x2: [batch_size, num_nodes, hidden_dim]
 diff --git a/run.py b/run.py
 index 13baf8e..8c7bcce 100644
 --- a/run.py
