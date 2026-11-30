@@ -170,7 +170,7 @@ index 63c1b2b..088cdab 100644
          self.model = self._build_model().to(self.device)
  
 diff --git a/exp/exp_long_term_forecasting.py b/exp/exp_long_term_forecasting.py
-index e70d633..420c1c2 100644
+index e70d633..db248ff 100644
 --- a/exp/exp_long_term_forecasting.py
 +++ b/exp/exp_long_term_forecasting.py
 @@ -182,9 +182,13 @@ class Exp_Long_Term_Forecast(Exp_Basic):
@@ -190,6 +190,26 @@ index e70d633..420c1c2 100644
                  # encoder - decoder
                  if self.args.use_amp:
                      with torch.cuda.amp.autocast():
+@@ -244,7 +248,8 @@ class Exp_Long_Term_Forecast(Exp_Basic):
+             if self.args.loss in['MSE', 'L2']:
+                 train_loss = np.average(train_loss)
+                 vali_loss = self.vali(vali_data, vali_loader, criterion)
+-                test_loss = self.vali(test_data, test_loader, criterion)
++                test_loss = (self.vali(test_data, test_loader, criterion) if not self.args.skip_test_loss
++                             else float('nan'))  # logged only; not used for early stopping
+                 print("Epoch: {0}, Steps: {1} | Train Loss: {2:.7f} Vali Loss: {3:.7f} Test Loss: {4:.7f}".format(
+                     epoch + 1, train_steps, train_loss, vali_loss, test_loss))
+             elif self.args.loss == 'rank':
+@@ -253,7 +258,8 @@ class Exp_Long_Term_Forecast(Exp_Basic):
+                 train_rank_loss = np.average(train_rank_loss)
+                 # raise Exception
+                 vali_loss, vali_reg, vali_rank = self.vali(vali_data, vali_loader, criterion)
+-                test_loss, test_reg, test_rank = self.vali(test_data, test_loader, criterion)
++                test_loss, test_reg, test_rank = (self.vali(test_data, test_loader, criterion)
++                                                  if not self.args.skip_test_loss else (float('nan'),) * 3)
+ 
+                 print("Epoch: {0}, Steps: {1} | Train Loss: {2:.7f} Vali Loss: {3:.7f} Test Loss: {4:.7f}".format(
+                     epoch + 1, train_steps, train_loss, vali_loss, test_loss))
 diff --git a/layers/cubessm/__init__.py b/layers/cubessm/__init__.py
 index 4d65262..ff915ef 100644
 --- a/layers/cubessm/__init__.py
@@ -324,7 +344,7 @@ index adf1955..4273a25 100644
                               num_stocks=self.num_nodes, features=self.n_vars, d_model=self.d_model, dropout=self.dropout, hidden_dim=configs.hidden_dim,
                               n_heads=configs.n_heads, k=configs.k, patch_len=self.patch_len, stride=self.stride, init_edges=self.num_edges, ltedge=configs.ltedge,
 diff --git a/run.py b/run.py
-index 13baf8e..f35c695 100644
+index 13baf8e..8c7bcce 100644
 --- a/run.py
 +++ b/run.py
 @@ -3,7 +3,10 @@ import os
@@ -339,10 +359,12 @@ index 13baf8e..f35c695 100644
  from utils.print_args import print_args
  from utils.tools import set_seed
  import os
-@@ -55,6 +58,8 @@ if __name__ == '__main__':
+@@ -55,6 +58,10 @@ if __name__ == '__main__':
      parser.add_argument('--seq_len', type=int, default=120, help='input sequence length')
      parser.add_argument('--label_len', type=int, default=0, help='start token length')
      parser.add_argument('--pred_len', type=int, default=1, help='prediction sequence length')
++    parser.add_argument('--skip_test_loss', action='store_true',
++                        help='do not compute the test loss after every epoch (it is only printed)')
 +    parser.add_argument('--horizon', type=int, default=0,
 +                        help='intraday target: return over this many bars, no overnight targets (0: daily FinD3)')
  

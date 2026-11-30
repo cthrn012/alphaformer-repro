@@ -4,7 +4,8 @@
 #   GPU=0 bash tools/find3_run.sh NASDAQ                  # 3 runs, 50 epochs (paper)
 #   GPU=0 EPOCHS=1 ITR=1 bash tools/find3_run.sh NASDAQ   # quick timing check
 #   GPU=0 bash tools/find3_run.sh SP500                   # our S&P 500 data
-#   GPU=0 HORIZON=1 SEED=0 ITR=1 bash tools/find3_run.sh SEMIS5M   # 5-min semis, 1 bar ahead
+#   GPU=0 HORIZON=1 SEED=0 ITR=1 BATCH=64 bash tools/find3_run.sh SEMIS5M   # 5-min semis, 1 bar ahead
+#   (25x more samples than daily data, so a larger batch: same cost per batch, fewer batches)
 # The authors' script repeats one seed (ITR runs with seed 2025). For the semis runs,
 # start one process per seed (SEED=0,1,2) with ITR=1 instead.
 # Only GPUs 0 and 1 are ours on the lab server.
@@ -27,6 +28,10 @@ if [ "$MARKET" = SEMIS5M ] && [ "$HORIZON" -lt 1 ]; then
   echo "SEMIS5M needs HORIZON=1, 3 or 12 (bars of 5 minutes)" >&2; exit 1
 fi
 TAG=$MARKET; [ "$HORIZON" -gt 0 ] && TAG=${MARKET}_h${HORIZON}_s${SEED}
+# Intraday runs: the per-epoch test loss is only printed and costs a third of an epoch.
+EXTRA=""; [ "$HORIZON" -gt 0 ] && EXTRA="--skip_test_loss"
+# Several runs share the server's CPUs; FinD3's scan is CPU-bound on small models.
+export OMP_NUM_THREADS=${THREADS:-2} MKL_NUM_THREADS=${THREADS:-2}
 OUT=$PWD/runs/find3_${TAG}_$(date +%Y%m%dT%H%M%S)
 mkdir -p "$OUT"
 
@@ -35,7 +40,7 @@ CUDA_VISIBLE_DEVICES=$GPU ../../.venv-find3/bin/python -u run.py --graph \
   --task_name long_term_forecast --seed $SEED --is_training 1 \
   --root_path "$ROOT_PATH" --data_path stock_sup/2013-01-01 \
   --enc_in 5 --dec_in 5 --c_out 5 --model_id ${TAG} --model FinD3 --data NASDAQ \
-  --target Close --features MS --seq_len 120 --label_len 0 --pred_len 1 --horizon $HORIZON \
+  --target Close --features MS --seq_len 120 --label_len 0 --pred_len 1 --horizon $HORIZON $EXTRA \
   --e_layers $E_LAYERS --d_layers 1 --factor 1 --des final --itr $ITR \
   --d_model 24 --patch_len 8 --stride 8 --dropout 0.3 --VPT_mode 0 --ATSP_solver SA \
   --train_epochs $EPOCHS --patience 10 --batch_size $BATCH --learning_rate 0.00015 \
