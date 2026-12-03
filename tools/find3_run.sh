@@ -4,6 +4,7 @@
 #   GPU=0 bash tools/find3_run.sh NASDAQ                  # 3 runs, 50 epochs (paper)
 #   GPU=0 EPOCHS=1 ITR=1 bash tools/find3_run.sh NASDAQ   # quick timing check
 #   GPU=0 bash tools/find3_run.sh SP500                   # our S&P 500 data
+#   GPU=0 SCALING=train bash tools/find3_run.sh NASDAQ    # leak-free scaling (find3_prep.py --scaling train)
 #   GPU=0 HORIZON=1 SEED=0 ITR=1 BATCH=64 bash tools/find3_run.sh SEMIS5M   # 5-min semis, 1 bar ahead
 #   (25x more samples than daily data, so a larger batch: same cost per batch, fewer batches)
 # The authors' script repeats one seed (ITR runs with seed 2025). For the semis runs,
@@ -16,6 +17,7 @@ EPOCHS=${EPOCHS:-50}
 ITR=${ITR:-3}
 SEED=${SEED:-2025}
 HORIZON=${HORIZON:-0}
+SCALING=${SCALING:-rsr}
 DATA_DIR=${DATA_DIR:-$PWD/data}
 if [ "$MARKET" = NYSE ]; then E_LAYERS=1; BATCH=${BATCH:-1}; else E_LAYERS=2; BATCH=${BATCH:-8}; fi
 # NASDAQ/NYSE from tools/find3_prep.py; SP500 from tools/find3_prep_sp500.py;
@@ -24,10 +26,12 @@ case "$MARKET" in
   SP500|SEMIS5M) ROOT_PATH=$DATA_DIR/find3/$MARKET ;;
   *) ROOT_PATH=$DATA_DIR/find3/NASDAQ_NYSE ;;
 esac
+if [ "$SCALING" = train ]; then ROOT_PATH=${ROOT_PATH}_leakfree; fi
 if [ "$MARKET" = SEMIS5M ] && [ "$HORIZON" -lt 1 ]; then
   echo "SEMIS5M needs HORIZON=1, 3 or 12 (bars of 5 minutes)" >&2; exit 1
 fi
 TAG=$MARKET; [ "$HORIZON" -gt 0 ] && TAG=${MARKET}_h${HORIZON}_s${SEED}
+[ "$SCALING" = train ] && TAG=${TAG}_leakfree
 # Intraday runs: the per-epoch test loss is only printed and costs a third of an epoch.
 EXTRA=""; [ "$HORIZON" -gt 0 ] && EXTRA="--skip_test_loss"
 # Several runs share the server's CPUs; FinD3's scan is CPU-bound on small models.

@@ -24,6 +24,14 @@ with a header (date, four moving averages, Close) and a prior hypergraph
   The authors' file has 2,212 (NASDAQ) / 6,423 (NYSE) hyperedges and was built in an
   unpublished way; ours has a different count. Our patched FinD3 reads the counts
   from the file.
+
+--scaling train (write to another --out) removes a look-ahead in RSR's data: RSR divides
+each stock by its maximum close over 2013-2017, test year included (its
+preprocess/eod.py), so the inputs reveal how far each stock will still rise. With
+--scaling train every stock is divided instead by its maximum close over the 756
+training days (RSR's values times the ratio of the two maxima; returns are unchanged),
+and the nearest-neighbour hyperedges are computed on those values. See
+tools/rsr_leak_check.py.
 """
 import argparse
 import json
@@ -56,6 +64,9 @@ def main():
     parser.add_argument("--rsr", default=str(ROOT / "data" / "rsr"))
     parser.add_argument("--out", default=str(ROOT / "data" / "find3" / "NASDAQ_NYSE"))
     parser.add_argument("--k", type=int, default=10)
+    parser.add_argument("--scaling", choices=["rsr", "train"], default="rsr",
+                        help="rsr: RSR's values (max over all years, leaks the test year); "
+                             "train: each stock divided by its training-period max close")
     parser.add_argument("--dtw-channels", default="Close",
                         help="comma-separated features for the nearest-neighbour hyperedges")
     args = parser.parse_args()
@@ -73,6 +84,11 @@ def main():
     panel = []
     for ticker in tickers:
         raw = np.loadtxt(rsr / "data" / "2013-01-01" / f"{market}_{ticker}_1.csv", delimiter=",")
+        if args.scaling == "train":
+            present = np.abs(raw[:, 1:] + 1234) > 1e-8
+            close = raw[:TRAIN_DAYS, 5]
+            train_max = close[np.abs(close + 1234) > 1e-8].max()
+            raw[:, 1:] = np.where(present, raw[:, 1:] / train_max, raw[:, 1:])
         frame = pd.DataFrame(raw[:, 1:], columns=FEATURES)
         frame.insert(0, "date", dates[DATE_OFFSET:DATE_OFFSET + len(frame)])
         frame.to_csv(sup / "2013-01-01" / f"{market}_{ticker}_1.csv", index=False,
@@ -105,7 +121,7 @@ def main():
     out = sup / "relation" / "all" / f"{market}_all_relation_train_mix.npy"
     np.save(out, incidence)
     meta = dict(market=market, stocks=len(tickers), hyperedges=int(incidence.shape[1]),
-                by_type=counts, k=args.k, dtw_channels=args.dtw_channels)
+                by_type=counts, k=args.k, dtw_channels=args.dtw_channels, scaling=args.scaling)
     (out.with_suffix(".json")).write_text(json.dumps(meta, indent=1))
     print(f"wrote {out}: {incidence.shape[0]} stocks x {incidence.shape[1]} hyperedges {counts}")
 
