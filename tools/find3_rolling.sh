@@ -5,14 +5,17 @@
 # script can be restarted. Run from the repo root on the lab server:
 #   nohup bash tools/find3_rolling.sh > ~/find3_rolling.out 2>&1 &
 #   GPUS="0 1" SEEDS="0 1 2" YEARS="2015 2016 ..." bash tools/find3_rolling.sh
+#   TOPO=1 nohup bash tools/find3_rolling.sh > ~/find3_rolling_topo.out 2>&1 &   # topology hypergraphs
 set -uo pipefail
 GPUS=${GPUS:-"0 1"}
 SEEDS=${SEEDS:-"0 1 2"}
 YEARS=${YEARS:-$(ls -d data/find3/SP500_test* | sed 's/.*_test//' | sort -n | tr '\n' ' ')}
+TOPO=${TOPO:-}
+NAME=SP500${TOPO:+_topo}
 jobs_list=()
 for s in $SEEDS; do for y in $YEARS; do jobs_list+=("$y $s"); done; done
 done_already() {   # finished run for this year and seed?
-  grep -aqs "Test preformance" runs/find3_SP500_test$1_s$2_*/stdout.log
+  grep -aqs "Test preformance" runs/find3_${NAME}_test$1_s$2_*/stdout.log
 }
 worker() {   # GPU, then every n-th job
   local gpu=$1 offset=$2 n=$3 i=0
@@ -22,7 +25,7 @@ worker() {   # GPU, then every n-th job
       if done_already "$1" "$2"; then echo "skip $1 seed $2 (done)"
       else
         echo "$(date +%H:%M) GPU $gpu: test year $1, seed $2"
-        GPU=$gpu VARIANT=test$1 SEED=$2 ITR=1 bash tools/find3_run.sh SP500 > /dev/null 2>&1
+        GPU=$gpu VARIANT=test$1 SEED=$2 ITR=1 TOPO=$TOPO bash tools/find3_run.sh SP500 > /dev/null 2>&1
       fi
     fi
     i=$((i + 1))

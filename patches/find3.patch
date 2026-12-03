@@ -1,5 +1,5 @@
 diff --git a/data_provider/data_factory.py b/data_provider/data_factory.py
-index cff4782..66cf7b2 100644
+index cff4782..5ae8d1a 100644
 --- a/data_provider/data_factory.py
 +++ b/data_provider/data_factory.py
 @@ -2,7 +2,8 @@ import torch
@@ -12,34 +12,36 @@ index cff4782..66cf7b2 100644
  from data_provider.uea import collate_fn
  from torch.utils.data import DataLoader
  
-@@ -172,7 +173,8 @@ def data_provider(args, flag):
+@@ -172,7 +173,9 @@ def data_provider(args, flag):
                  features=args.features,
                  target=args.target,
                  scale=args.scale,
 -                freq=args.freq
 +                freq=args.freq,
-+                horizon=args.horizon
++                horizon=args.horizon,
++                day_index=bool(getattr(args, 'topo_file', ''))
              )
              print(flag, len(data_set))
              data_loader = DataLoader(
 diff --git a/data_provider/data_loader.py b/data_provider/data_loader.py
-index 179ffc0..43fb564 100644
+index 179ffc0..d550522 100644
 --- a/data_provider/data_loader.py
 +++ b/data_provider/data_loader.py
-@@ -201,7 +201,11 @@ class NASDAQ_Dataset(Dataset):
+@@ -201,7 +201,12 @@ class NASDAQ_Dataset(Dataset):
      def __init__(self, root_path, market_name,
                   flag='train', size=None,
                   features='MS', data_path='stock_sup/2013-01-01',
 -                 target='Close', scale=True, timeenc=0, freq='d'):
-+                 target='Close', scale=True, timeenc=0, freq='d', horizon=0):
++                 target='Close', scale=True, timeenc=0, freq='d', horizon=0, day_index=False):
 +        # horizon > 0 (intraday data, our addition): the target is the return over the
 +        # next `horizon` bars from the last input bar, and samples whose target would
 +        # cross the close are dropped. horizon = 0 keeps FinD3's daily behaviour.
 +        self.horizon = horizon
++        self.day_index = day_index   # append days since 2000-01-01 to x_mark (topology lookup)
          # size [seq_len, label_len, pred_len]
          # info
          if size == None:
-@@ -246,7 +250,13 @@ class NASDAQ_Dataset(Dataset):
+@@ -246,7 +251,13 @@ class NASDAQ_Dataset(Dataset):
          base_price = []
          data_time_stamp = []
  
@@ -54,7 +56,18 @@ index 179ffc0..43fb564 100644
              trade_dates = 1188
              valid_index = 693
              test_index = 924
-@@ -330,13 +340,38 @@ class NASDAQ_Dataset(Dataset):
+@@ -300,6 +311,10 @@ class NASDAQ_Dataset(Dataset):
+                 df_stamp['weekday'] = df_stamp.date.apply(lambda row: row.weekday(), 1)
+                 df_stamp['hour'] = df_stamp.date.apply(lambda row: row.hour, 1)
+                 data_stamp = df_stamp.drop(columns=['date']).values
++                if self.day_index:
++                    epoch = pd.Timestamp('2000-01-01')
++                    days = ((df_stamp['date'].dt.normalize() - epoch).dt.days).values[:, None]
++                    data_stamp = np.concatenate([data_stamp, days], axis=1)
+             elif self.timeenc == 1:
+                 data_stamp = time_features(pd.to_datetime(df_stamp['date'].values), freq=self.freq)
+                 data_stamp = data_stamp.transpose(1, 0)
+@@ -330,13 +345,38 @@ class NASDAQ_Dataset(Dataset):
          print('#base_price shape:', base_price.shape)
          print('#data_stamp shape:', data_stamp.shape)
          self.data_x = eod_data
@@ -93,7 +106,7 @@ index 179ffc0..43fb564 100644
          if self.seq_len > 16:
              mask_seq_len = 16
          else:
-@@ -355,6 +390,8 @@ class NASDAQ_Dataset(Dataset):
+@@ -355,6 +395,8 @@ class NASDAQ_Dataset(Dataset):
          mask_batch = self.masks[:, index: index + self.seq_len + self.pred_len]
          mask_batch = np.min(mask_batch, axis=1)
          mask_batch = np.expand_dims(mask_batch, axis=1)
@@ -102,7 +115,7 @@ index 179ffc0..43fb564 100644
  
          price_batch = self.base_price[:, r_begin - 1: r_end - 1]
          gt_batch = self.ground_truth[:, r_begin: r_end]
-@@ -362,6 +399,8 @@ class NASDAQ_Dataset(Dataset):
+@@ -362,6 +404,8 @@ class NASDAQ_Dataset(Dataset):
          return seq_x, seq_y, seq_x_mark, seq_y_mark, mask_batch, price_batch, gt_batch
          # return seq_x, seq_y, seq_x_mark, seq_y_mark
      def __len__(self):
@@ -111,7 +124,7 @@ index 179ffc0..43fb564 100644
          return self.data_x.shape[1] - self.seq_len - self.pred_len + 1
  
  class NASDAQ_Dataset_baseline(Dataset):
-@@ -401,7 +440,13 @@ class NASDAQ_Dataset_baseline(Dataset):
+@@ -401,7 +445,13 @@ class NASDAQ_Dataset_baseline(Dataset):
  
      def __read_data__(self):
          # read tickers' name
@@ -309,14 +322,20 @@ index e198591..62860d6 100644
                        return_last_state=False):
      """
 diff --git a/models/FinD3.py b/models/FinD3.py
-index adf1955..6853f00 100644
+index adf1955..57fb600 100644
 --- a/models/FinD3.py
 +++ b/models/FinD3.py
-@@ -51,6 +51,12 @@ class Model(nn.Module):
+@@ -51,6 +51,18 @@ class Model(nn.Module):
          elif configs.market == 'CS300':
              self.num_nodes = 102
              self.num_edges = 612
-+        if configs.market not in ('CS300', 'TSE'):  # NASDAQ, NYSE and our own markets (e.g. SP500)
++        self.topo_file = getattr(configs, 'topo_file', '')
++        if self.topo_file:   # topology hypergraphs replace the prior hypergraph and EHA
++            self.tickers = list(np.genfromtxt(os.path.join(
++                configs.root_path, configs.data_path, '..',
++                configs.market + '_tickers_qualify_dr-0.98_min-5_smooth.csv'), dtype=str, delimiter='\t'))
++            self.num_nodes, self.num_edges = len(self.tickers), 0
++        elif configs.market not in ('CS300', 'TSE'):  # NASDAQ, NYSE and our own markets (e.g. SP500)
 +            # hard-coded counts above assume the authors' hypergraph file, which is not released;
 +            # take both from the file we build (tools/find3_prep.py)
 +            self.num_nodes, self.num_edges = np.load(os.path.join(
@@ -325,7 +344,7 @@ index adf1955..6853f00 100644
          self.d_model = configs.d_model
          self.patch_len = configs.patch_len
          self.stride = configs.stride
-@@ -58,7 +64,7 @@ class Model(nn.Module):
+@@ -58,7 +70,7 @@ class Model(nn.Module):
          self.graph = configs.graph
          self.graph_type = configs.graph_type
          self.gpu = configs.gpu
@@ -334,16 +353,34 @@ index adf1955..6853f00 100644
  
          self.revin = RevIN(num_features=self.num_nodes*self.n_vars)
  
-@@ -81,7 +87,7 @@ class Model(nn.Module):
+@@ -81,7 +93,13 @@ class Model(nn.Module):
          self.act = nn.LeakyReLU(0.01)
  
          # EHGAT
 -        if configs.market == 'NASDAQ' or configs.market == 'NYSE':
-+        if configs.market not in ('CS300', 'TSE'):
++        if self.topo_file:
++            from models.topo_hg import TopoHG
++            self.ehgat = None
++            self.topo = TopoHG(self.topo_file, self.tickers, self.n_vars * self.d_model,
++                               hidden=configs.topo_hidden, dropout=configs.dropout,
++                               parts=configs.topo_parts)
++        elif configs.market not in ('CS300', 'TSE'):
              self.ehgat = EHA(path=os.path.join(configs.root_path, configs.data_path, '..', 'relation/all', configs.market + '_all_relation_train_mix.npy'),
                               num_stocks=self.num_nodes, features=self.n_vars, d_model=self.d_model, dropout=self.dropout, hidden_dim=configs.hidden_dim,
                               n_heads=configs.n_heads, k=configs.k, patch_len=self.patch_len, stride=self.stride, init_edges=self.num_edges, ltedge=configs.ltedge,
-@@ -546,11 +552,14 @@ class HGAT(nn.Module):
+@@ -124,7 +142,10 @@ class Model(nn.Module):
+             z_b = self.encoder_b(rearrange(x, 'b f s l -> b s f l'))
+             z = z_a + z_b
+         # ehgat
+-        if self.graph:
++        if self.graph and self.topo_file:
++            z = self.topo(z, x_mark)
++            graph_loss = torch.tensor(0.0, device=x.device, requires_grad=False)
++        elif self.graph:
+             if test_mod == 0:
+                 z, graph_loss = self.ehgat(z, test_mod)
+             else:
+@@ -546,11 +567,14 @@ class HGAT(nn.Module):
          num_nodes = x.shape[0]
          num_edges = hyperedge_index[1].max().item() + 1
  
@@ -363,8 +400,89 @@ index adf1955..6853f00 100644
          hyperedge_attr = torch.matmul(a.T, x)
  
          x2 = self.hatt1(x, hyperedge_index, hyperedge_weight, hyperedge_attr)  # x2: [batch_size, num_nodes, hidden_dim]
+diff --git a/models/topo_hg.py b/models/topo_hg.py
+new file mode 100644
+index 0000000..520e83d
+--- /dev/null
++++ b/models/topo_hg.py
+@@ -0,0 +1,75 @@
++"""Topology hypergraph module (our addition): replaces FinD3's prior hypergraph and EHA.
++
++Hypergraphs and topology vectors are computed offline from history only
++(tools/topology_hypergraphs.py: zigzag persistence over 15 patch graphs of the past
++120 days). For a sample whose last input day is t, the module uses the entry of day t
++(or the latest day before it): hypergraph convolution over that day's hyperedges, plus
++the day's zigzag persistence images, mapped to the hidden size and added to every stock.
++Input and output: [batch, stocks, features, d_model], like EHA.
++"""
++import pickle
++from datetime import date
++
++import numpy as np
++import torch
++from torch import nn
++from torch_geometric.nn import HypergraphConv
++
++EPOCH = date(2000, 1, 1)
++
++
++def day_number(day):
++    """Days since 2000-01-01; the loader appends it to x_mark (exact in float32)."""
++    y, m, d = (int(p) for p in str(day)[:10].split("-"))
++    return (date(y, m, d) - EPOCH).days
++
++
++class TopoHG(nn.Module):
++    def __init__(self, topo_file, tickers, in_dim, hidden=64, layers=2, dropout=0.3, parts="both"):
++        super().__init__()
++        with open(topo_file, "rb") as f:
++            topo = pickle.load(f)
++        index = {t: i for i, t in enumerate(tickers)}
++        self.days = np.array([day_number(d) for d in topo["days"]])
++        self.edges = []                                       # per day: [2, nnz] (stock, hyperedge)
++        for groups in topo["groups"]:
++            pairs = []
++            for g in groups:
++                members = [index[t] for t in g if t in index]
++                if len(members) >= 2:
++                    e = len({p[1] for p in pairs})
++                    pairs += [(m, e) for m in members]
++            self.edges.append(torch.tensor(pairs, dtype=torch.long).T.reshape(2, -1))
++        self.register_buffer("images", torch.log1p(torch.tensor(topo["images"], dtype=torch.float32)))
++        self.parts = parts
++        self.inp = nn.Linear(in_dim, hidden)
++        self.topo_mlp = nn.Sequential(nn.LayerNorm(self.images.shape[1]), nn.Linear(self.images.shape[1], hidden),
++                                      nn.GELU(), nn.Linear(hidden, hidden))
++        self.convs = nn.ModuleList([HypergraphConv(hidden, hidden) for _ in range(layers)])
++        self.norms = nn.ModuleList([nn.LayerNorm(hidden) for _ in range(layers)])
++        self.out = nn.Linear(hidden, in_dim)
++        self.act, self.drop = nn.GELU(), nn.Dropout(dropout)
++
++    def lookup(self, day_numbers):
++        return np.searchsorted(self.days, day_numbers, side="right") - 1   # latest day <= t
++
++    def forward(self, z, x_mark):
++        bs, stocks, feats, d = z.shape
++        rows = self.lookup(x_mark[:, 0, -1, -1].round().long().cpu().numpy())
++        h = self.act(self.inp(z.reshape(bs * stocks, feats * d)))
++        if self.parts in ("both", "image"):
++            topo = self.topo_mlp(self.images[torch.as_tensor(np.maximum(rows, 0), device=h.device)])
++            topo = topo * torch.as_tensor(rows >= 0, device=h.device, dtype=h.dtype)[:, None]
++            h = h + topo.repeat_interleave(stocks, dim=0)
++        if self.parts in ("both", "edges"):
++            merged, offset = [], 0
++            for b, r in enumerate(rows):
++                e = self.edges[r] if r >= 0 else torch.zeros(2, 0, dtype=torch.long)
++                if e.numel():
++                    merged.append(torch.stack([e[0] + b * stocks, e[1] + offset]))
++                    offset += int(e[1].max()) + 1
++            index = (torch.cat(merged, dim=1) if merged else torch.zeros(2, 0, dtype=torch.long)).to(h.device)
++            for conv, norm in zip(self.convs, self.norms):
++                msg = conv(h, index) if index.numel() else torch.zeros_like(h)
++                h = norm(h + self.drop(self.act(msg)))
++        return z + self.out(h).reshape(bs, stocks, feats, d)
 diff --git a/run.py b/run.py
-index 13baf8e..8c7bcce 100644
+index 13baf8e..53310c1 100644
 --- a/run.py
 +++ b/run.py
 @@ -3,7 +3,10 @@ import os
@@ -379,10 +497,16 @@ index 13baf8e..8c7bcce 100644
  from utils.print_args import print_args
  from utils.tools import set_seed
  import os
-@@ -55,6 +58,10 @@ if __name__ == '__main__':
+@@ -55,6 +58,16 @@ if __name__ == '__main__':
      parser.add_argument('--seq_len', type=int, default=120, help='input sequence length')
      parser.add_argument('--label_len', type=int, default=0, help='start token length')
      parser.add_argument('--pred_len', type=int, default=1, help='prediction sequence length')
++    parser.add_argument('--topo_file', type=str, default='',
++                        help='replace the prior hypergraph and EHA with zigzag-topology hypergraphs '
++                             '(models/topo_hg.py; file from tools/topology_hypergraphs.py)')
++    parser.add_argument('--topo_parts', type=str, default='both', choices=['both', 'edges', 'image'],
++                        help='ablation: hypergraph convolution, topology vector, or both')
++    parser.add_argument('--topo_hidden', type=int, default=64)
 +    parser.add_argument('--skip_test_loss', action='store_true',
 +                        help='do not compute the test loss after every epoch (it is only printed)')
 +    parser.add_argument('--horizon', type=int, default=0,
