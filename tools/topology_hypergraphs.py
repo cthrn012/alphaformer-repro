@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Daily zigzag-topology hypergraphs for FinD3 (offline; history only).
 
-    python tools/topology_hypergraphs.py                     # every trading day, 8 processes
+    python tools/topology_hypergraphs.py                     # S&P 500, every trading day
+    python tools/topology_hypergraphs.py --market NASDAQ     # FinD3's NASDAQ / NYSE data (RSR)
     (needs dionysus, pandas, pyarrow; data/sp500_returns.parquet from zigzag_prototype.py)
 
 For every trading day t with enough history it runs tools/zigzag_prototype.py's pipeline
@@ -10,6 +11,11 @@ correlations over 40 days), zigzag persistence of their clique complexes, and
   - hyperedges: groups of 3+ stocks linked in 5+ consecutive patches (tickers),
   - a 200-number topology vector: H0 and H1 zigzag persistence images (10 x 10 each).
 FinD3 predicting day t+1 uses the entry of day t, its last input day.
+
+--market NASDAQ or NYSE reads daily returns from FinD3's input folder
+(data/find3/NASDAQ_NYSE, tools/find3_prep.py): close-to-close returns do not depend on
+RSR's price scaling, so the topology cannot use its look-ahead. Writes
+data/topology/<market>_zigzag.pkl.
 
 Writes data/topology/sp500_zigzag.pkl: {"days": [YYYY-MM-DD], "groups": [[[tickers]]],
 "images": float32 array (days x 200), "settings": {...}}.
@@ -48,13 +54,26 @@ def tasks(ret):
         yield hist.to_numpy(), list(hist.columns), str(ret.index[t].date())
 
 
+def rsr_returns(market):
+    """Daily returns (date x ticker) from FinD3's NASDAQ/NYSE CSVs; -1234 = missing."""
+    sup = ROOT / "data" / "find3" / "NASDAQ_NYSE" / "stock_sup"
+    tickers = np.genfromtxt(sup / f"{market}_tickers_qualify_dr-0.98_min-5_smooth.csv", dtype=str)
+    close = {}
+    for t in tickers:
+        frame = pd.read_csv(sup / "2013-01-01" / f"{market}_{t}_1.csv", index_col="date", parse_dates=["date"])
+        close[t] = frame["Close"].where(frame["Close"] > -1000)
+    return pd.DataFrame(close).pct_change(fill_method=None).iloc[1:]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--returns", default=str(zp.RETURNS))
-    parser.add_argument("--out", default=str(ROOT / "data" / "topology" / "sp500_zigzag.pkl"))
+    parser.add_argument("--market", choices=["SP500", "NASDAQ", "NYSE"], default="SP500")
+    parser.add_argument("--returns", default=str(zp.RETURNS), help="S&P 500 returns table")
+    parser.add_argument("--out", default=None, help="default data/topology/<market>_zigzag.pkl")
     parser.add_argument("--processes", type=int, default=8)
     args = parser.parse_args()
-    ret = pd.read_parquet(args.returns)
+    ret = pd.read_parquet(args.returns) if args.market == "SP500" else rsr_returns(args.market)
+    args.out = args.out or str(ROOT / "data" / "topology" / f"{args.market.lower()}_zigzag.pkl")
     started, days, groups, images = time.time(), [], [], []
     with Pool(args.processes) as pool:
         for i, (day, g, img) in enumerate(pool.imap(one_day, tasks(ret), chunksize=8)):

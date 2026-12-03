@@ -7,7 +7,7 @@
 #   GPU=0 SCALING=train bash tools/find3_run.sh NASDAQ    # leak-free scaling (find3_prep.py --scaling train)
 #   GPU=0 VARIANT=test2019 SEED=0 ITR=1 bash tools/find3_run.sh SP500   # rolling window (find3_rolling.sh)
 #   TOPO=1 ... bash tools/find3_run.sh SP500   # zigzag-topology hypergraphs replace the prior + EHA
-#     (TOPO_FILE, default data/topology/sp500_zigzag.pkl from tools/topology_hypergraphs.py;
+#     (TOPO_FILE, default data/topology/<market>_zigzag.pkl from tools/topology_hypergraphs.py;
 #      TOPO_PARTS=both|edges|image for ablations)
 #   GPU=0 HORIZON=1 SEED=0 ITR=1 BATCH=64 bash tools/find3_run.sh SEMIS5M   # 5-min semis, 1 bar ahead
 #   (25x more samples than daily data, so a larger batch: same cost per batch, fewer batches)
@@ -40,7 +40,7 @@ if [ "$MARKET" = SEMIS5M ] && [ "$HORIZON" -lt 1 ]; then
 fi
 TAG=$MARKET; [ "$HORIZON" -gt 0 ] && TAG=${MARKET}_h${HORIZON}_s${SEED}
 if [ -n "$TOPO" ]; then
-  TOPO_FILE=${TOPO_FILE:-$DATA_DIR/topology/sp500_zigzag.pkl}
+  TOPO_FILE=${TOPO_FILE:-$DATA_DIR/topology/$(echo "$MARKET" | tr 'A-Z' 'a-z')_zigzag.pkl}
   TOPO_PARTS=${TOPO_PARTS:-both}
   [ -f "$TOPO_FILE" ] || { echo "missing $TOPO_FILE" >&2; exit 1; }
   EXTRA_TOPO="--topo_file $TOPO_FILE --topo_parts $TOPO_PARTS"
