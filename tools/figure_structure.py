@@ -10,7 +10,7 @@ Three stacked panels on one time axis:
   (b) number of stocks in zigzag hyperedges (groups linked in 5+ consecutive patches),
   (c) sector purity: mean share of a hyperedge's largest GICS sector, against the
       same statistic for random groups of the same sizes.
-Stress periods are shaded. Writes results/figures/structure_over_time.{pdf,png}
+The COVID drawdown and the drop in (b) are circled. Writes results/figures/structure_over_time.{pdf,png}
 and the daily series to results/structure_over_time.csv.
 """
 import pickle
@@ -23,10 +23,11 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
+import matplotlib.ticker as ticker
+from matplotlib.patches import Ellipse
 
 ROOT = Path(__file__).resolve().parent.parent
-STRESS = [("2020-02-19", "2020-04-07", "COVID crash"), ("2022-01-03", "2022-10-12", "2022 bear market")]
-INK, MUTED, LINE, BAND = "#1f2933", "#6b7280", "#2563eb", "#e5e7eb"
+RED, GREEN, NAVY = "#b5514f", "#6a9a58", "#1f2f8a"
 
 
 def series(rng):
@@ -62,42 +63,55 @@ def main():
     out = ROOT / "results" / "structure_over_time.csv"
     s.to_csv(out)
 
-    plt.rcParams.update({"font.family": "serif", "font.size": 8, "axes.edgecolor": MUTED,
-                         "axes.labelcolor": INK, "xtick.color": MUTED, "ytick.color": MUTED})
-    fig, axes = plt.subplots(3, 1, figsize=(6.75, 4.2), sharex=True,
-                             gridspec_kw=dict(height_ratios=[1, 1, 1], hspace=0.12))
+    plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 8, "axes.linewidth": 0.8,
+                         "xtick.major.width": 0.8, "ytick.major.width": 0.8})
+    fig, axes = plt.subplots(3, 1, figsize=(7.0, 5.2), sharex=True, gridspec_kw=dict(hspace=0.45))
     roll = 20
-    axes[0].plot(s.index, s["index"], color=LINE, lw=1.2)
+    covered = s.stocks_covered.rolling(roll, min_periods=1).mean()
+    purity = s.purity.rolling(roll, min_periods=1).mean()
+    purity_random = s.purity_random.rolling(roll, min_periods=1).mean()
+
+    axes[0].plot(s.index, s["index"], color=NAVY, lw=1.0, ls="--")
     axes[0].set_yscale("log")
-    axes[0].set_ylabel("Equal-weight\nS&P 500 (log)")
-    axes[1].plot(s.index, s.stocks_covered.rolling(roll, min_periods=1).mean(), color=LINE, lw=1.2)
-    axes[1].set_ylabel("Stocks in\npersistent groups")
-    axes[1].set_ylim(bottom=0)
-    axes[2].plot(s.index, s.purity.rolling(roll, min_periods=1).mean(), color=LINE, lw=1.2)
-    axes[2].plot(s.index, s.purity_random.rolling(roll, min_periods=1).mean(), color=MUTED, lw=1.0, ls="--")
-    axes[2].set_ylabel("Sector purity")
-    axes[2].set_ylim(0, 1)
-    last = s.index[-1]
-    axes[2].annotate("zigzag groups", (last, s.purity.rolling(roll).mean().iloc[-1]), xytext=(4, 0),
-                     textcoords="offset points", va="center", color=INK, fontsize=7)
-    axes[2].annotate("random groups", (last, s.purity_random.rolling(roll).mean().iloc[-1]), xytext=(4, 0),
-                     textcoords="offset points", va="center", color=MUTED, fontsize=7)
-    for ax in axes:
-        ax.grid(axis="y", color=BAND, lw=0.6)
+    axes[0].yaxis.set_major_locator(ticker.FixedLocator([1, 2, 5, 10]))
+    axes[0].yaxis.set_major_formatter(ticker.FormatStrFormatter("%g"))
+    axes[0].yaxis.set_minor_locator(ticker.NullLocator())
+    axes[1].plot(s.index, covered, color=RED, lw=1.4)
+    axes[1].set_ylim(0, 420)
+    axes[2].plot(s.index, purity, color=RED, lw=1.4, label="Zigzag groups")
+    axes[2].plot(s.index, purity_random, color=GREEN, lw=1.4, label="Random groups of the same sizes")
+    axes[2].set_ylim(0, 1.05)
+    axes[2].legend(loc="lower left", ncol=2, frameon=False, fontsize=7, handlelength=2)
+    titles = ["(a) Equal-weight S&P 500 (log scale)", "(b) Stocks in persistent groups (zigzag hyperedges)",
+              "(c) Share of each group from its largest GICS sector"]
+    for ax, title in zip(axes, titles):
+        ax.set_title(title, loc="left", fontsize=9, fontweight="bold", pad=4)
+        ax.grid(axis="y", color="#e6e6e6", lw=0.6)
         ax.spines[["top", "right"]].set_visible(False)
-        for start, end, _ in STRESS:
-            ax.axvspan(pd.Timestamp(start), pd.Timestamp(end), color=BAND, lw=0, zorder=0)
-    for start, end, label in STRESS:
-        align = "right" if label.startswith("COVID") else "left"
-        x = pd.Timestamp(end if align == "left" else start)
-        pad = pd.Timedelta(days=20) * (1 if align == "left" else -1)
-        axes[0].text(x + pad, 0.08, label, transform=axes[0].get_xaxis_transform(), ha=align,
-                     va="bottom", fontsize=7, color=INK)
-    for ax, tag in zip(axes, "abc"):
-        ax.text(-0.16, 1.0, f"({tag})", transform=ax.transAxes, fontsize=8, va="top", color=INK)
+
+    # hand-style annotations: circle the COVID drawdown and the drop in persistent structure
+    crash = mdates.date2num(pd.Timestamp("2020-03-23"))
+    low = s["index"].loc["2020-02-01":"2020-05-01"].min()
+    axes[0].add_patch(Ellipse((crash, low * 1.3), 300, low * 1.1, transform=axes[0].transData,
+                              fill=False, lw=1.1, color="black"))
+    axes[0].text(mdates.date2num(pd.Timestamp("2017-06-01")), 7.5, "COVID crash", fontsize=8,
+                 ha="center", fontweight="bold")
+    axes[0].annotate("", xy=(crash - 150, low * 1.55), xytext=(mdates.date2num(pd.Timestamp("2018-04-01")), 7.0),
+                     arrowprops=dict(arrowstyle="-|>", color="#9bbbd8", lw=1.6))
+    dip = mdates.date2num(pd.Timestamp("2020-05-15"))
+    axes[1].add_patch(Ellipse((dip, 208), 330, 70, fill=False, lw=1.1, color="black"))
+    axes[1].annotate("persistent groups shrink:\n248 stocks before the crash,\n~203 two months later",
+                     xy=(dip + 120, 180), xytext=(mdates.date2num(pd.Timestamp("2021-10-01")), 40),
+                     fontsize=7.5, ha="left", va="bottom",
+                     arrowprops=dict(arrowstyle="-|>", color="#9bbbd8", lw=1.6))
+    axes[2].text(mdates.date2num(pd.Timestamp("2012-01-01")), 0.585,
+                 "groups found from returns alone are ~80% one sector (random groups: 37%)",
+                 fontsize=7.5, va="center")
+
     axes[2].xaxis.set_major_locator(mdates.YearLocator(2))
     axes[2].xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
     axes[2].set_xlim(s.index[0], s.index[-1])
+    axes[2].set_xlabel("Date")
     fig_dir = ROOT / "results" / "figures"
     fig_dir.mkdir(parents=True, exist_ok=True)
     for ext in ("pdf", "png"):
