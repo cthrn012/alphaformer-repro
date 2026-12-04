@@ -13,6 +13,9 @@ two portfolios that use the whole ranking, fixed in advance and identical for ev
   excess      long the top 50 stocks, equal weights, minus the equal-weight portfolio
               of all eligible stocks that day (what a long-only signal adds to the market).
 
+`--hold 5` keeps each day's portfolio for 5 days (5 overlapping sub-portfolios, 1/5 of the
+book replaced daily), the standard way to cut turnover without picking a start day.
+
 Costs: `--cost` per side (default 5 bp) times the traded weight, sum |w_t - w_{t-1}|
 (portfolio weights are reset daily; drift between rebalances is ignored). Sharpe uses
 FinD3's annualisation (x 15.87); for the excess portfolio it is the information ratio.
@@ -38,9 +41,15 @@ from random_topk_baseline import run_settings
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def daily_books(pred, ret, mask, frac, top_k, cost):
-    """Daily gross and net returns and turnover of the long-short and excess portfolios."""
+def daily_books(pred, ret, mask, frac, top_k, cost, hold=1):
+    """Daily gross and net returns and turnover of the long-short and excess portfolios.
+
+    hold > 1: overlapping portfolios (Jegadeesh-Titman). Each day a new sub-portfolio is
+    formed from that day's ranking and kept for `hold` days; the book is the average of the
+    last `hold` sub-portfolios, so 1/hold of it is replaced per day.
+    """
     n_stocks, days = pred.shape
+    recent_ls, recent_ex = [], []
     out = {k: np.zeros(days) for k in ("ls", "ls_net", "ex", "ex_net", "ls_turn", "ex_turn")}
     w_ls_prev, w_ex_prev = np.zeros(n_stocks), np.zeros(n_stocks)
     for d in range(days):
@@ -52,6 +61,8 @@ def daily_books(pred, ret, mask, frac, top_k, cost):
         w_ls[order[-n:]] -= 1 / n
         w_ex = np.zeros(n_stocks)
         w_ex[order[:top_k]] = 1 / min(top_k, len(order))
+        recent_ls, recent_ex = (recent_ls + [w_ls])[-hold:], (recent_ex + [w_ex])[-hold:]
+        w_ls, w_ex = np.mean(recent_ls, axis=0), np.mean(recent_ex, axis=0)
         r = np.nan_to_num(ret[:, d])
         market = r[ok].mean()
         turn_ls, turn_ex = np.abs(w_ls - w_ls_prev).sum(), np.abs(w_ex - w_ex_prev).sum()
@@ -80,7 +91,7 @@ def model_years(name, pattern, folders, args):
             pred = np.load(setting / "pred.npy")[:, :, 0].T
             ret, mask = sc.targets(close, test_index, trade_dates, int(run_cfg["seq_len"]), pred.shape[1])
             seed = run_cfg.get("seed", Path(run).name)
-            result.setdefault(year, {})[seed] = daily_books(pred, ret, mask, args.frac, args.top_k, args.cost)
+            result.setdefault(year, {})[seed] = daily_books(pred, ret, mask, args.frac, args.top_k, args.cost, args.hold)
     return result
 
 
@@ -92,6 +103,7 @@ def main():
     parser.add_argument("--frac", type=float, default=0.1, help="long-short: top / bottom share")
     parser.add_argument("--top-k", type=int, default=50, help="excess portfolio size")
     parser.add_argument("--cost", type=float, default=0.0005, help="cost per side (0.0005 = 5 bp)")
+    parser.add_argument("--hold", type=int, default=1, help="holding period in days (overlapping portfolios)")
     args = parser.parse_args()
     folders = sorted(glob.glob(str(ROOT / args.windows)) or glob.glob(args.windows))
     years = [Path(f).name.split("_test")[-1] for f in folders]
@@ -109,11 +121,12 @@ def main():
                                  ex_ir=sharpe(b["ex"]), ex_ir_net=sharpe(b["ex_net"]),
                                  ex_return_net=b["ex_net"].sum(), ex_turnover=b["ex_turn"][1:].mean()))
     table = pd.DataFrame(rows)
-    out = ROOT / "results" / f"portfolio_rolling_{args.market}.csv"
+    out = ROOT / "results" / f"portfolio_rolling_{args.market}{'' if args.hold == 1 else f'_hold{args.hold}'}.csv"
     table.to_csv(out, index=False)
 
     print(f"Net of {args.cost * 1e4:g} bp per side. LS = long top {args.frac:.0%} / short bottom "
-          f"{args.frac:.0%}; EX = top {args.top_k} minus equal-weight market. Mean over seeds.")
+          f"{args.frac:.0%}; EX = top {args.top_k} minus equal-weight market. Holding period {args.hold} "
+          f"day(s). Mean over seeds.")
     per_year = table.groupby(["year", "model"])[["ls_sharpe_net", "ex_ir_net"]].mean().unstack("model")
     seeds = table.groupby(["year", "model"]).seed.nunique().unstack("model")
     compact = pd.DataFrame({"year": per_year.index})
