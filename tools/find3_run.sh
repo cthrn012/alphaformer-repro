@@ -8,7 +8,8 @@
 #   GPU=0 VARIANT=test2019 SEED=0 ITR=1 bash tools/find3_run.sh SP500   # rolling window (find3_rolling.sh)
 #   TOPO=1 ... bash tools/find3_run.sh SP500   # zigzag-topology hypergraphs replace the prior + EHA
 #     (TOPO_FILE, default data/topology/<market>_zigzag.pkl from tools/topology_hypergraphs.py;
-#      TOPO_PARTS=both|edges|image for ablations)
+#      TOPO_PARTS=both|edges|image for ablations; %V in TOPO_FILE becomes VARIANT, e.g.
+#      TOPO_FILE=data/topology/sp500_static_%V.pkl; TOPO_TAG names the runs, default topo)
 #   GPU=0 HORIZON=1 SEED=0 ITR=1 BATCH=64 bash tools/find3_run.sh SEMIS5M   # 5-min semis, 1 bar ahead
 #   (25x more samples than daily data, so a larger batch: same cost per batch, fewer batches)
 # The authors' script repeats one seed (ITR runs with seed 2025). For the semis runs,
@@ -41,10 +42,12 @@ fi
 TAG=$MARKET; [ "$HORIZON" -gt 0 ] && TAG=${MARKET}_h${HORIZON}_s${SEED}
 if [ -n "$TOPO" ]; then
   TOPO_FILE=${TOPO_FILE:-$DATA_DIR/topology/$(echo "$MARKET" | tr 'A-Z' 'a-z')_zigzag.pkl}
+  TOPO_FILE=${TOPO_FILE//%V/$VARIANT}
+  case "$TOPO_FILE" in /*) ;; *) TOPO_FILE=$PWD/$TOPO_FILE ;; esac   # run.py runs in third_party/FinD3
   TOPO_PARTS=${TOPO_PARTS:-both}
   [ -f "$TOPO_FILE" ] || { echo "missing $TOPO_FILE" >&2; exit 1; }
   EXTRA_TOPO="--topo_file $TOPO_FILE --topo_parts $TOPO_PARTS"
-  TAG=${TAG}_topo; [ "$TOPO_PARTS" != both ] && TAG=${TAG}${TOPO_PARTS}
+  TAG=${TAG}_${TOPO_TAG:-topo}; [ "$TOPO_PARTS" != both ] && TAG=${TAG}${TOPO_PARTS}
 else EXTRA_TOPO=""; fi
 [ "$SCALING" = train ] && TAG=${TAG}_leakfree
 [ -n "$VARIANT" ] && TAG=${TAG}_${VARIANT}_s${SEED}

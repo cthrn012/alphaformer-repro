@@ -6,12 +6,17 @@
 #   nohup bash tools/find3_rolling.sh > ~/find3_rolling.out 2>&1 &
 #   GPUS="0 1" SEEDS="0 1 2" YEARS="2015 2016 ..." bash tools/find3_rolling.sh
 #   TOPO=1 nohup bash tools/find3_rolling.sh > ~/find3_rolling_topo.out 2>&1 &   # topology hypergraphs
+#   (ablations: TOPO_PARTS, TOPO_FILE with %V, TOPO_TAG; see tools/find3_ablations.sh)
 set -uo pipefail
 GPUS=${GPUS:-"0 1"}
 SEEDS=${SEEDS:-"0 1 2"}
 YEARS=${YEARS:-$(ls -d data/find3/SP500_test* | sed 's/.*_test//' | sort -n | tr '\n' ' ')}
 TOPO=${TOPO:-}
-NAME=SP500${TOPO:+_topo}
+TOPO_TAG=${TOPO_TAG:-topo}
+TOPO_PARTS=${TOPO_PARTS:-both}
+NAME=SP500
+if [ -n "$TOPO" ]; then NAME=${NAME}_${TOPO_TAG}; [ "$TOPO_PARTS" != both ] && NAME=${NAME}${TOPO_PARTS}; fi
+export TOPO_FILE TOPO_TAG TOPO_PARTS
 jobs_list=()
 for s in $SEEDS; do for y in $YEARS; do jobs_list+=("$y $s"); done; done
 done_already() {   # finished run for this year and seed?
