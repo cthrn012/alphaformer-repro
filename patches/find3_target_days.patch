@@ -1,0 +1,62 @@
+--- a/data_provider/data_factory.py
++++ b/data_provider/data_factory.py
+@@ -175,7 +175,8 @@
+                 scale=args.scale,
+                 freq=args.freq,
+                 horizon=args.horizon,
+-                day_index=bool(getattr(args, 'topo_file', ''))
++                day_index=bool(getattr(args, 'topo_file', '')),
++                target_days=getattr(args, 'target_days', 0)
+             )
+             print(flag, len(data_set))
+             data_loader = DataLoader(
+--- a/data_provider/data_loader.py
++++ b/data_provider/data_loader.py
+@@ -201,11 +201,14 @@
+     def __init__(self, root_path, market_name,
+                  flag='train', size=None,
+                  features='MS', data_path='stock_sup/2013-01-01',
+-                 target='Close', scale=True, timeenc=0, freq='d', horizon=0, day_index=False):
++                 target='Close', scale=True, timeenc=0, freq='d', horizon=0, day_index=False, target_days=0):
+         # horizon > 0 (intraday data, our addition): the target is the return over the
+         # next `horizon` bars from the last input bar, and samples whose target would
+         # cross the close are dropped. horizon = 0 keeps FinD3's daily behaviour.
+-        self.horizon = horizon
++        # target_days > 0 (daily data, our addition): the target is the return over the next
++        # `target_days` days; samples whose target would leave this split are dropped.
++        self.horizon = horizon or target_days
++        self.same_day_only = not target_days
+         self.day_index = day_index   # append days since 2000-01-01 to x_mark (topology lookup)
+         # size [seq_len, label_len, pred_len]
+         # info
+@@ -362,7 +365,7 @@
+         gt = np.zeros((n, length), dtype=np.float32)
+         ok = np.zeros((n, length), dtype=np.float32)
+         base = np.arange(0, length - h)            # bar r-1
+-        same_day = day[base] == day[base + h]
++        same_day = (day[base] == day[base + h]) if self.same_day_only else np.ones(len(base), bool)
+         valid = (masks[:, base] > 0.5) & (masks[:, base + h] > 0.5) & same_day[None, :]
+         ret = price[:, base + h] / price[:, base] - 1
+         gt[:, base + 1] = np.where(valid, ret, 0.0)
+@@ -370,8 +373,8 @@
+         # sample s: inputs s .. s+seq_len-1, base bar s+seq_len-1, target bar base+h
+         starts = [s for s in range(length - self.seq_len - self.pred_len + 1)
+                   if s + self.seq_len - 1 + h < length
+-                  and day[s + self.seq_len - 1] == day[s + self.seq_len - 1 + h]]
+-        print('#intraday samples (no overnight targets):', len(starts))
++                  and (not self.same_day_only or day[s + self.seq_len - 1] == day[s + self.seq_len - 1 + h])]
++        print('#samples with a %d-step target inside the split:' % h, len(starts))
+         return gt, ok, np.array(starts)
+ 
+     def __getitem__(self, index):
+--- a/run.py
++++ b/run.py
+@@ -68,6 +68,8 @@
+                         help='do not compute the test loss after every epoch (it is only printed)')
+     parser.add_argument('--horizon', type=int, default=0,
+                         help='intraday target: return over this many bars, no overnight targets (0: daily FinD3)')
++    parser.add_argument('--target_days', type=int, default=0,
++                        help='daily target: return over the next N days instead of 1 (0: FinD3)')
+ 
+     parser.add_argument('--max_pred_len', type=int, default=-1, help='prediction sequence length')
+     parser.add_argument('--seasonal_patterns', type=str, default='Monthly', help='subset for M4')

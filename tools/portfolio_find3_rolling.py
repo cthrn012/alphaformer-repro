@@ -26,7 +26,11 @@ year, net long-short Sharpe and net excess IR (mean over the seeds finished that
 then results pooled over all years: per seed (seeds with every year) and for the
 seed-averaged daily returns, plus a paired comparison with the reference (years better,
 and a t-test on the daily difference of seed-averaged net long-short returns).
-Writes results/portfolio_rolling_<market>.csv (one row per model, year and seed).
+`--ensemble` first averages, per test year, each seed's daily prediction rank (0..1 among
+eligible stocks) and trades that one combined ranking; the seeds column then counts the
+seeds in each ensemble. Compare models only when they have the same seeds per year.
+Writes results/portfolio_rolling_<market>[_holdN][_ensemble].csv (one row per model, year
+and seed).
 """
 import argparse
 import glob
@@ -87,12 +91,31 @@ def model_years(name, pattern, folders, args):
         cfg = dict(root_path=str(Path(folder).resolve()), data_path="stock_sup/2013-01-01",
                    market=args.market, target="Close")
         _, close, test_index, trade_dates = sc.load_market(cfg)
+        runs = []
         for run, setting, run_cfg in run_settings([pattern], folder, args.market):
             pred = np.load(setting / "pred.npy")[:, :, 0].T
             ret, mask = sc.targets(close, test_index, trade_dates, int(run_cfg["seq_len"]), pred.shape[1])
             seed = run_cfg.get("seed", Path(run).name)
+            if args.seeds and str(seed) not in args.seeds:
+                continue
+            runs.append((seed, pred, ret, mask))
+        if args.ensemble and runs:
+            days = min(r[1].shape[1] for r in runs)
+            _, _, ret, mask = min(runs, key=lambda r: r[1].shape[1])
+            pred = np.nanmean([rank_scores(r[1][:, :days], ret, mask) for r in runs], axis=0)
+            runs = [(f"ens{len(runs)}", pred, ret, mask)]
+        for seed, pred, ret, mask in runs:
             result.setdefault(year, {})[seed] = daily_books(pred, ret, mask, args.frac, args.top_k, args.cost, args.hold)
     return result
+
+
+def rank_scores(pred, ret, mask):
+    """Each day: rank of a stock's prediction among the eligible stocks, scaled to 0..1."""
+    out = np.full(pred.shape, np.nan)
+    for d in range(pred.shape[1]):
+        ok = mask[:, d] & ~np.isnan(ret[:, d]) & ~np.isnan(pred[:, d])
+        out[ok, d] = pd.Series(pred[ok, d]).rank().to_numpy() / max(1, ok.sum())
+    return out
 
 
 def main():
@@ -104,6 +127,9 @@ def main():
     parser.add_argument("--top-k", type=int, default=50, help="excess portfolio size")
     parser.add_argument("--cost", type=float, default=0.0005, help="cost per side (0.0005 = 5 bp)")
     parser.add_argument("--hold", type=int, default=1, help="holding period in days (overlapping portfolios)")
+    parser.add_argument("--seeds", nargs="*", default=None, help="only these seeds (e.g. --seeds 0)")
+    parser.add_argument("--ensemble", action="store_true",
+                        help="average the seeds' daily prediction ranks per test year before trading")
     args = parser.parse_args()
     folders = sorted(glob.glob(str(ROOT / args.windows)) or glob.glob(args.windows))
     years = [Path(f).name.split("_test")[-1] for f in folders]
@@ -116,23 +142,25 @@ def main():
         for year, seeds in data[name].items():
             for seed, b in seeds.items():
                 rows.append(dict(model=name, year=year, seed=seed, days=len(b["ls"]),
+                                 n_seeds=int(seed[3:]) if str(seed).startswith("ens") else 1,
                                  ls_sharpe=sharpe(b["ls"]), ls_sharpe_net=sharpe(b["ls_net"]),
                                  ls_return_net=b["ls_net"].sum(), ls_turnover=b["ls_turn"][1:].mean(),
                                  ex_ir=sharpe(b["ex"]), ex_ir_net=sharpe(b["ex_net"]),
                                  ex_return_net=b["ex_net"].sum(), ex_turnover=b["ex_turn"][1:].mean()))
     table = pd.DataFrame(rows)
-    out = ROOT / "results" / f"portfolio_rolling_{args.market}{'' if args.hold == 1 else f'_hold{args.hold}'}.csv"
+    tag = ("" if args.hold == 1 else f"_hold{args.hold}") + ("_ensemble" if args.ensemble else "")
+    out = ROOT / "results" / f"portfolio_rolling_{args.market}{tag}.csv"
     table.to_csv(out, index=False)
 
     print(f"Net of {args.cost * 1e4:g} bp per side. LS = long top {args.frac:.0%} / short bottom "
           f"{args.frac:.0%}; EX = top {args.top_k} minus equal-weight market. Holding period {args.hold} "
-          f"day(s). Mean over seeds.")
+          f"day(s). {'Seed ensemble (mean prediction rank)' if args.ensemble else 'Mean over seeds'}.")
     per_year = table.groupby(["year", "model"])[["ls_sharpe_net", "ex_ir_net"]].mean().unstack("model")
-    seeds = table.groupby(["year", "model"]).seed.nunique().unstack("model")
+    seeds = table.groupby(["year", "model"]).n_seeds.sum().unstack("model")
     compact = pd.DataFrame({"year": per_year.index})
     for name in models:
-        compact[f"{name[:5]}_LS"] = per_year[("ls_sharpe_net", name)].values if name in table.model.values else np.nan
-        compact[f"{name[:5]}_EX"] = per_year[("ex_ir_net", name)].values if name in table.model.values else np.nan
+        compact[f"{name[:6]}_LS"] = per_year[("ls_sharpe_net", name)].values if name in table.model.values else np.nan
+        compact[f"{name[:6]}_EX"] = per_year[("ex_ir_net", name)].values if name in table.model.values else np.nan
     compact["seeds"] = ["/".join(str(int(seeds.loc[y, m])) if m in seeds and not np.isnan(seeds.loc[y, m]) else "0"
                                  for m in models) for y in per_year.index]
     print(compact.round(2).to_string(index=False))

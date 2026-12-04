@@ -10,6 +10,7 @@
 #     (TOPO_FILE, default data/topology/<market>_zigzag.pkl from tools/topology_hypergraphs.py;
 #      TOPO_PARTS=both|edges|image for ablations; %V in TOPO_FILE becomes VARIANT, e.g.
 #      TOPO_FILE=data/topology/sp500_static_%V.pkl; TOPO_TAG names the runs, default topo)
+#   TARGET_DAYS=5 ... bash tools/find3_run.sh SP500   # train on the 5-day return (runs tagged _t5)
 #   GPU=0 HORIZON=1 SEED=0 ITR=1 BATCH=64 bash tools/find3_run.sh SEMIS5M   # 5-min semis, 1 bar ahead
 #   (25x more samples than daily data, so a larger batch: same cost per batch, fewer batches)
 # The authors' script repeats one seed (ITR runs with seed 2025). For the semis runs,
@@ -22,6 +23,7 @@ EPOCHS=${EPOCHS:-50}
 ITR=${ITR:-3}
 SEED=${SEED:-2025}
 HORIZON=${HORIZON:-0}
+TARGET_DAYS=${TARGET_DAYS:-0}   # daily: predict the return over the next N days (0: next day)
 SCALING=${SCALING:-rsr}
 VARIANT=${VARIANT:-}
 TOPO=${TOPO:-}
@@ -50,6 +52,7 @@ if [ -n "$TOPO" ]; then
   TAG=${TAG}_${TOPO_TAG:-topo}; [ "$TOPO_PARTS" != both ] && TAG=${TAG}${TOPO_PARTS}
 else EXTRA_TOPO=""; fi
 [ "$SCALING" = train ] && TAG=${TAG}_leakfree
+[ "$TARGET_DAYS" -gt 0 ] && TAG=${TAG}_t${TARGET_DAYS}
 [ -n "$VARIANT" ] && TAG=${TAG}_${VARIANT}_s${SEED}
 # Intraday runs: the per-epoch test loss is only printed and costs a third of an epoch.
 EXTRA=""; [ "$HORIZON" -gt 0 ] && EXTRA="--skip_test_loss"
@@ -63,7 +66,7 @@ CUDA_VISIBLE_DEVICES=$GPU ../../.venv-find3/bin/python -u run.py --graph \
   --task_name long_term_forecast --seed $SEED --is_training 1 \
   --root_path "$ROOT_PATH" --data_path stock_sup/2013-01-01 \
   --enc_in 5 --dec_in 5 --c_out 5 --model_id ${TAG} --model FinD3 --data NASDAQ \
-  --target Close --features MS --seq_len 120 --label_len 0 --pred_len 1 --horizon $HORIZON $EXTRA $EXTRA_TOPO \
+  --target Close --features MS --seq_len 120 --label_len 0 --pred_len 1 --horizon $HORIZON --target_days $TARGET_DAYS $EXTRA $EXTRA_TOPO \
   --e_layers $E_LAYERS --d_layers 1 --factor 1 --des final --itr $ITR \
   --d_model 24 --patch_len 8 --stride 8 --dropout 0.3 --VPT_mode 0 --ATSP_solver SA \
   --train_epochs $EPOCHS --patience 10 --batch_size $BATCH --learning_rate 0.00015 \

@@ -120,14 +120,23 @@ def persistence_image(bars, last, grid=10, sigma=1.0):
     return img
 
 
-def hyperedges(graphs, min_patches):
-    """Components (3+ stocks) of edges present in >= min_patches consecutive patches."""
+def persistent_edges(graphs, min_patches):
+    """Edges present in >= min_patches consecutive patch graphs."""
     run, best = {}, {}
     for g in graphs:
         run = {e: run.get(e, 0) + 1 for e in g}
         for e, r in run.items():
             best[e] = max(best.get(e, 0), r)
-    keep = [e for e, r in best.items() if r >= min_patches]
+    return [e for e, r in best.items() if r >= min_patches]
+
+
+def hyperedges(graphs, min_patches):
+    """Components (3+ stocks) of edges present in >= min_patches consecutive patches."""
+    return components(persistent_edges(graphs, min_patches))
+
+
+def components(keep):
+    """Connected components with 3+ nodes of an edge list."""
     parent = {}
 
     def find(x):
