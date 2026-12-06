@@ -23,6 +23,12 @@ days t-4..t, so a group does not vanish the first day one patch misses it; group
 kept as they were (no merging). Topology images are copied unchanged. On the S&P 500 this
 cuts the daily churn of hyperedges from 0.96 to 0.25. Writes <market>_zigzag_linger5.pkl.
 
+--min-patches M --grace R: hyperedges from edges with a run of >= M consecutive patches
+that ended at most R patches before the latest (tools/tradeoff_sweep.py: R = 14, the
+default rule, keeps old groups until they leave the window and adapts ~45 days slower
+after a regime change). Topology images are copied from --base; writes
+<market>_zigzag_m<M>g<R>.pkl. Only the patch graphs are recomputed (no zigzag).
+
 Writes data/topology/sp500_zigzag.pkl: {"days": [YYYY-MM-DD], "groups": [[[tickers]]],
 "images": float32 array (days x 200), "settings": {...}}.
 """
@@ -50,6 +56,29 @@ def one_day(args):
     groups = [[tickers[i] for i in g] for g in zp.hyperedges(graphs, SET["min_patches"])]
     image = np.concatenate([zp.persistence_image(h0, last).ravel(), zp.persistence_image(h1, last).ravel()])
     return day, groups, image.astype(np.float32)
+
+
+def recent_day(args):
+    values, tickers, day, m, grace = args
+    step = SET["window"] // SET["patches"]
+    ends = [SET["corr_window"] - 1 + step * (p + 1) for p in range(SET["patches"])]
+    graphs = [zp.knn_edges(values[e - SET["corr_window"] + 1:e + 1], SET["k"], SET["mutual"]) for e in ends]
+    return day, [[tickers[i] for i in g] for g in zp.components(zp.recent_edges(graphs, m, grace))]
+
+
+def recent(args, ret):
+    with open(args.base, "rb") as f:
+        base = pickle.load(f)
+    jobs = ((v, t, d, args.min_patches, args.grace) for v, t, d in tasks(ret))
+    with Pool(args.processes) as pool:
+        found = dict(pool.imap(recent_day, jobs, chunksize=16))
+    groups = [found[d] for d in base["days"]]
+    with open(args.out, "wb") as f:
+        pickle.dump(dict(base, groups=groups, settings=dict(base["settings"], min_patches=args.min_patches,
+                                                             grace=args.grace)), f)
+    sizes = [len(g) for gs in groups for g in gs]
+    print(f"wrote {args.out}: {len(groups)} days, {len(sizes) / len(groups):.1f} hyperedges/day, "
+          f"mean size {np.mean(sizes):.1f}")
 
 
 def linger(args):
@@ -104,14 +133,22 @@ def main():
     parser.add_argument("--linger", type=int, default=0,
                         help="keep each hyperedge for D days after it last appeared (reads --base; "
                              "writes <market>_zigzag_linger<D>.pkl, images copied from --base)")
-    parser.add_argument("--base", default=None, help="existing <market>_zigzag.pkl for --linger")
+    parser.add_argument("--base", default=None, help="existing <market>_zigzag.pkl for --linger / --grace")
+    parser.add_argument("--min-patches", type=int, default=SET["min_patches"])
+    parser.add_argument("--grace", type=int, default=None,
+                        help="runs must end at most R patches before the latest (writes _m<M>g<R>)")
     args = parser.parse_args()
     ret = pd.read_parquet(args.returns) if args.market == "SP500" else rsr_returns(args.market)
     suffix = f"_linger{args.linger}" if args.linger else ""
+    if args.grace is not None:
+        suffix = f"_m{args.min_patches}g{args.grace}"
     args.out = args.out or str(ROOT / "data" / "topology" / f"{args.market.lower()}_zigzag{suffix}.pkl")
     if args.linger:
         args.base = args.base or str(ROOT / "data" / "topology" / f"{args.market.lower()}_zigzag.pkl")
         return linger(args)
+    if args.grace is not None:
+        args.base = args.base or str(ROOT / "data" / "topology" / f"{args.market.lower()}_zigzag.pkl")
+        return recent(args, ret)
     started, days, groups, images = time.time(), [], [], []
     with Pool(args.processes) as pool:
         for i, (day, g, img) in enumerate(pool.imap(one_day, tasks(ret), chunksize=8)):

@@ -130,6 +130,19 @@ def persistent_edges(graphs, min_patches):
     return [e for e, r in best.items() if r >= min_patches]
 
 
+def recent_edges(graphs, min_patches, grace):
+    """Edges with a run of >= min_patches consecutive patches that ended at most `grace`
+    patches before the latest one. grace = len(graphs) - 1 equals persistent_edges (a run
+    anywhere in the window); grace = 0 keeps only runs still alive in the latest patch."""
+    run, last = {}, {}
+    for p, g in enumerate(graphs):
+        run = {e: run.get(e, 0) + 1 for e in g}
+        for e, r in run.items():
+            if r >= min_patches:
+                last[e] = p
+    return [e for e, p in last.items() if p >= len(graphs) - 1 - grace]
+
+
 def hyperedges(graphs, min_patches):
     """Components (3+ stocks) of edges present in >= min_patches consecutive patches."""
     return components(persistent_edges(graphs, min_patches))
