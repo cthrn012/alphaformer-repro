@@ -326,7 +326,7 @@ index e198591..62860d6 100644
                        return_last_state=False):
      """
 diff --git a/models/FinD3.py b/models/FinD3.py
-index adf1955..57fb600 100644
+index adf1955..2e38ecd 100644
 --- a/models/FinD3.py
 +++ b/models/FinD3.py
 @@ -51,6 +51,18 @@ class Model(nn.Module):
@@ -367,7 +367,7 @@ index adf1955..57fb600 100644
 +            self.ehgat = None
 +            self.topo = TopoHG(self.topo_file, self.tickers, self.n_vars * self.d_model,
 +                               hidden=configs.topo_hidden, dropout=configs.dropout,
-+                               parts=configs.topo_parts)
++                               parts=configs.topo_parts, mode=getattr(configs, 'topo_mode', 'flat'))
 +        elif configs.market not in ('CS300', 'TSE'):
              self.ehgat = EHA(path=os.path.join(configs.root_path, configs.data_path, '..', 'relation/all', configs.market + '_all_relation_train_mix.npy'),
                               num_stocks=self.num_nodes, features=self.n_vars, d_model=self.d_model, dropout=self.dropout, hidden_dim=configs.hidden_dim,
@@ -406,10 +406,10 @@ index adf1955..57fb600 100644
          x2 = self.hatt1(x, hyperedge_index, hyperedge_weight, hyperedge_attr)  # x2: [batch_size, num_nodes, hidden_dim]
 diff --git a/models/topo_hg.py b/models/topo_hg.py
 new file mode 100644
-index 0000000..520e83d
+index 0000000..ff657c4
 --- /dev/null
 +++ b/models/topo_hg.py
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,140 @@
 +"""Topology hypergraph module (our addition): replaces FinD3's prior hypergraph and EHA.
 +
 +Hypergraphs and topology vectors are computed offline from history only
@@ -418,6 +418,17 @@ index 0000000..520e83d
 +(or the latest day before it): hypergraph convolution over that day's hyperedges, plus
 +the day's zigzag persistence images, mapped to the hidden size and added to every stock.
 +Input and output: [batch, stocks, features, d_model], like EHA.
++
++topo_mode chooses how the persistence images become the topology vector:
++  flat     the 10 x 10 H0/H1 images of the whole window, flattened, through an MLP (default)
++  global   the whole-window image at one pixel per zigzag step (2 x 30 x 30) -> CNN ->
++           ExpandMLP to one vector per patch (15) -> GRU over the patches
++  sliding  per patch, the image of the zigzag over the 5 patches ending there (15 x 2 x 10 x 10)
++           -> CNN (shared over patches) -> GRU over the patches
++  both     sliding sequence + expanded global sequence -> GRU
++The CNN and ExpandMLP follow Xiaoyang's pd_image_model.py (Z-GCNETs-style image encoder).
++Every mode gives one vector per day, added to every stock as in flat. The images of the
++three CNN modes come from tools/topology_hypergraphs.py --sliding 5.
 +"""
 +import pickle
 +from datetime import date
@@ -436,8 +447,36 @@ index 0000000..520e83d
 +    return (date(y, m, d) - EPOCH).days
 +
 +
++class CNN(nn.Module):
++    """Persistence image (channels x a x a) -> vector (Xiaoyang's pd_image_model.CNN)."""
++    def __init__(self, input_channel, dim_out):
++        super().__init__()
++        self.features = nn.Sequential(
++            nn.Conv2d(input_channel, 16, 3, padding=1), nn.ReLU(),
++            nn.Conv2d(16, 32, 3, padding=1), nn.ReLU(),
++            nn.MaxPool2d(2),
++            nn.Conv2d(32, 64, 3, padding=1), nn.ReLU(),
++        )
++        self.pool = nn.AdaptiveAvgPool2d((1, 1))
++        self.fc = nn.Linear(64, dim_out)
++
++    def forward(self, x):
++        return self.fc(torch.flatten(self.pool(self.features(x)), 1))
++
++
++class ExpandMLP(nn.Module):
++    """(B, d) -> (B, n, d) (Xiaoyang's pd_image_model.ExpandMLP)."""
++    def __init__(self, d, n):
++        super().__init__()
++        self.n, self.d = n, d
++        self.mlp = nn.Sequential(nn.Linear(d, d), nn.ReLU(), nn.Linear(d, n * d))
++
++    def forward(self, x):
++        return self.mlp(x).view(x.size(0), self.n, self.d)
++
++
 +class TopoHG(nn.Module):
-+    def __init__(self, topo_file, tickers, in_dim, hidden=64, layers=2, dropout=0.3, parts="both"):
++    def __init__(self, topo_file, tickers, in_dim, hidden=64, layers=2, dropout=0.3, parts="both", mode="flat"):
 +        super().__init__()
 +        with open(topo_file, "rb") as f:
 +            topo = pickle.load(f)
@@ -453,7 +492,19 @@ index 0000000..520e83d
 +                    pairs += [(m, e) for m in members]
 +            self.edges.append(torch.tensor(pairs, dtype=torch.long).T.reshape(2, -1))
 +        self.register_buffer("images", torch.log1p(torch.tensor(topo["images"], dtype=torch.float32)))
-+        self.parts = parts
++        self.parts, self.mode = parts, mode
++        if mode != "flat" and parts != "edges":
++            if "sliding_images" not in topo:
++                raise ValueError(f"topo_mode {mode} needs a file from topology_hypergraphs.py --sliding 5")
++            self.register_buffer("global_images", torch.log1p(torch.tensor(topo["global_images"])))
++            self.register_buffer("sliding_images", torch.log1p(torch.tensor(topo["sliding_images"])))
++            patches = self.sliding_images.shape[1]
++            if mode in ("global", "both"):
++                self.global_cnn = CNN(self.global_images.shape[1], hidden)
++                self.expand = ExpandMLP(hidden, patches)
++            if mode in ("sliding", "both"):
++                self.sliding_cnn = CNN(self.sliding_images.shape[2], hidden)
++            self.gru = nn.GRU(hidden, hidden, batch_first=True)
 +        self.inp = nn.Linear(in_dim, hidden)
 +        self.topo_mlp = nn.Sequential(nn.LayerNorm(self.images.shape[1]), nn.Linear(self.images.shape[1], hidden),
 +                                      nn.GELU(), nn.Linear(hidden, hidden))
@@ -461,6 +512,20 @@ index 0000000..520e83d
 +        self.norms = nn.ModuleList([nn.LayerNorm(hidden) for _ in range(layers)])
 +        self.out = nn.Linear(hidden, in_dim)
 +        self.act, self.drop = nn.GELU(), nn.Dropout(dropout)
++
++    def topo_vector(self, idx):
++        """One topology vector per sample (rows of the topology file) -> [batch, hidden]."""
++        if self.mode == "flat":
++            return self.topo_mlp(self.images[idx])
++        seq = 0
++        if self.mode in ("global", "both"):
++            seq = seq + self.expand(self.drop(self.act(self.global_cnn(self.global_images[idx]))))
++        if self.mode in ("sliding", "both"):
++            local = self.sliding_images[idx]                              # [batch, patches, 2, a, a]
++            b, p = local.shape[:2]
++            seq = seq + self.drop(self.act(self.sliding_cnn(local.flatten(0, 1)))).view(b, p, -1)
++        _, last = self.gru(seq)                                           # read the patches in time order
++        return last[-1]
 +
 +    def lookup(self, day_numbers):
 +        return np.searchsorted(self.days, day_numbers, side="right") - 1   # latest day <= t
@@ -470,7 +535,7 @@ index 0000000..520e83d
 +        rows = self.lookup(x_mark[:, 0, -1, -1].round().long().cpu().numpy())
 +        h = self.act(self.inp(z.reshape(bs * stocks, feats * d)))
 +        if self.parts in ("both", "image"):
-+            topo = self.topo_mlp(self.images[torch.as_tensor(np.maximum(rows, 0), device=h.device)])
++            topo = self.topo_vector(torch.as_tensor(np.maximum(rows, 0), device=h.device))
 +            topo = topo * torch.as_tensor(rows >= 0, device=h.device, dtype=h.dtype)[:, None]
 +            h = h + topo.repeat_interleave(stocks, dim=0)
 +        if self.parts in ("both", "edges"):
@@ -486,7 +551,7 @@ index 0000000..520e83d
 +                h = norm(h + self.drop(self.act(msg)))
 +        return z + self.out(h).reshape(bs, stocks, feats, d)
 diff --git a/run.py b/run.py
-index 13baf8e..17a8561 100644
+index 13baf8e..781299b 100644
 --- a/run.py
 +++ b/run.py
 @@ -3,7 +3,10 @@ import os
@@ -501,7 +566,7 @@ index 13baf8e..17a8561 100644
  from utils.print_args import print_args
  from utils.tools import set_seed
  import os
-@@ -55,6 +58,18 @@ if __name__ == '__main__':
+@@ -55,6 +58,20 @@ if __name__ == '__main__':
      parser.add_argument('--seq_len', type=int, default=120, help='input sequence length')
      parser.add_argument('--label_len', type=int, default=0, help='start token length')
      parser.add_argument('--pred_len', type=int, default=1, help='prediction sequence length')
@@ -511,6 +576,8 @@ index 13baf8e..17a8561 100644
 +    parser.add_argument('--topo_parts', type=str, default='both', choices=['both', 'edges', 'image'],
 +                        help='ablation: hypergraph convolution, topology vector, or both')
 +    parser.add_argument('--topo_hidden', type=int, default=64)
++    parser.add_argument('--topo_mode', type=str, default='flat', choices=['flat', 'global', 'sliding', 'both'],
++                        help='topology encoder: flattened images + MLP, or CNN on global / sliding-window / both images')
 +    parser.add_argument('--skip_test_loss', action='store_true',
 +                        help='do not compute the test loss after every epoch (it is only printed)')
 +    parser.add_argument('--horizon', type=int, default=0,

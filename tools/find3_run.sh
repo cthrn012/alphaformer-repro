@@ -10,6 +10,8 @@
 #     (TOPO_FILE, default data/topology/<market>_zigzag.pkl from tools/topology_hypergraphs.py;
 #      TOPO_PARTS=both|edges|image for ablations; %V in TOPO_FILE becomes VARIANT, e.g.
 #      TOPO_FILE=data/topology/sp500_static_%V.pkl; TOPO_TAG names the runs, default topo)
+#   TOPO_MODE=global|sliding|both: CNN topology encoder (models/topo_hg.py; TOPO_FILE from
+#     tools/topology_hypergraphs.py --sliding 5); name the runs with TOPO_TAG
 #   TARGET_DAYS=5 ... bash tools/find3_run.sh SP500   # train on the 5-day return (runs tagged _t5)
 #   GPU=0 SEED=0 ITR=1 bash tools/find3_run.sh SEMI   # sector universes SEMI|SOFT|HARD|UTIL
 #     (find3_prep_sp500.py --sectors; runs tagged _s<SEED>; see tools/find3_sectors.sh)
@@ -50,7 +52,8 @@ if [ -n "$TOPO" ]; then
   case "$TOPO_FILE" in /*) ;; *) TOPO_FILE=$PWD/$TOPO_FILE ;; esac   # run.py runs in third_party/FinD3
   TOPO_PARTS=${TOPO_PARTS:-both}
   [ -f "$TOPO_FILE" ] || { echo "missing $TOPO_FILE" >&2; exit 1; }
-  EXTRA_TOPO="--topo_file $TOPO_FILE --topo_parts $TOPO_PARTS"
+  TOPO_MODE=${TOPO_MODE:-flat}   # flat | global | sliding | both (CNN modes need a --sliding 5 file)
+  EXTRA_TOPO="--topo_file $TOPO_FILE --topo_parts $TOPO_PARTS --topo_mode $TOPO_MODE"
   TAG=${TAG}_${TOPO_TAG:-topo}; [ "$TOPO_PARTS" != both ] && TAG=${TAG}${TOPO_PARTS}
 else EXTRA_TOPO=""; fi
 [ "$SCALING" = train ] && TAG=${TAG}_leakfree

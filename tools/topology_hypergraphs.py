@@ -33,6 +33,12 @@ default rule, keeps old groups until they leave the window and adapts ~45 days s
 after a regime change). Topology images are copied from --base; writes
 <market>_zigzag_m<M>g<R>.pkl. Only the patch graphs are recomputed (no zigzag).
 
+--sliding 5: also per-patch sliding-window images (for patch p, the zigzag of the 5 patches
+ending at p: 9 steps, 10 x 10 images; 4 extra patches of history before the window) and the
+global image at one pixel per zigzag step (29 steps, 30 x 30), for the CNN topology encoder
+(models/topo_hg.py --topo_mode global|sliding|both). Keys sliding_images (days x 15 x 2 x 10 x
+10) and global_images (days x 2 x 30 x 30); groups and images are unchanged.
+
 Writes data/topology/sp500_zigzag.pkl: {"days": [YYYY-MM-DD], "groups": [[[tickers]]],
 "images": float32 array (days x 200), "settings": {...}}.
 """
@@ -60,11 +66,29 @@ def graphs_of(values, setting=SET):
 
 def one_day(args):
     values, tickers, day, setting = args
-    graphs = graphs_of(values, setting)
+    sw = setting.get("sliding", 0)
+    if sw:   # SW - 1 extra patches before the window, so every patch gets a full sliding window
+        step = setting["window"] // setting["patches"]
+        extended = dict(setting, window=setting["window"] + step * (sw - 1),
+                        patches=setting["patches"] + sw - 1)
+        every = graphs_of(values, extended)
+        graphs = every[sw - 1:]
+    else:
+        graphs = graphs_of(values, setting)
     (h0, h1), _, last = zp.zigzag(graphs, len(tickers))
     groups = [[tickers[i] for i in g] for g in zp.hyperedges(graphs, setting["min_patches"])]
     image = np.concatenate([zp.persistence_image(h0, last).ravel(), zp.persistence_image(h1, last).ravel()])
-    return day, groups, image.astype(np.float32)
+    if not sw:
+        return day, groups, image.astype(np.float32)
+    # global: the whole window, one pixel per zigzag step (axis 0..last, so last + 1 pixels)
+    full = np.stack([zp.persistence_image(h0, last, grid=last + 1), zp.persistence_image(h1, last, grid=last + 1)])
+    # sliding: for patch p, the zigzag of the SW patches ending at p (2 * SW - 1 steps)
+    local = []
+    for p in range(setting["patches"]):
+        (b0, b1), _, end = zp.zigzag(every[p:p + sw], len(tickers))
+        local.append(np.stack([zp.persistence_image(b0, end, grid=end + 1),
+                               zp.persistence_image(b1, end, grid=end + 1)]))
+    return day, groups, (image.astype(np.float32), full.astype(np.float32), np.stack(local).astype(np.float32))
 
 
 def recent_day(args):
@@ -112,8 +136,8 @@ def linger(args):
           f"daily churn {churn(groups):.2f} (base {churn(base['groups']):.2f})")
 
 
-def tasks(ret):
-    need = SET["window"] + SET["corr_window"]
+def tasks(ret, extra=0):
+    need = SET["window"] + SET["corr_window"] + extra
     for t in range(need - 1, len(ret)):
         hist = ret.iloc[t - need + 1:t + 1]
         hist = hist.loc[:, hist.notna().all()]
@@ -141,6 +165,10 @@ def main():
                         help="patch graph rule")
     parser.add_argument("--k", type=int, default=SET["k"])
     parser.add_argument("--threshold", type=float, default=SET["threshold"])
+    parser.add_argument("--sliding", type=int, default=0, metavar="SW",
+                        help="also store per-patch sliding-window images (zigzag over the SW patches "
+                             "ending at each patch, (SW*2) x (SW*2) pixels) and the global image at one "
+                             "pixel per step ((2P) x (2P)); writes <name>_sw<SW>.pkl. Z-GCNETs uses SW = 5")
     parser.add_argument("--returns", default=str(zp.RETURNS), help="S&P 500 returns table")
     parser.add_argument("--out", default=None, help="default data/topology/<market>_zigzag.pkl")
     parser.add_argument("--processes", type=int, default=8)
@@ -153,7 +181,8 @@ def main():
                         help="runs must end at most R patches before the latest (writes _m<M>g<R>)")
     args = parser.parse_args()
     args.setting = dict(SET, residual=args.residual, graph=args.graph, k=args.k, threshold=args.threshold,
-                        mutual=args.graph == "mutual-knn", min_patches=args.min_patches, market=args.market)
+                        mutual=args.graph == "mutual-knn", min_patches=args.min_patches, market=args.market,
+                        sliding=args.sliding)
     if args.market in ("NASDAQ", "NYSE"):
         ret = rsr_returns(args.market)
     else:
@@ -163,6 +192,8 @@ def main():
     suffix = f"_linger{args.linger}" if args.linger else ""
     if args.residual != "none" or args.graph != "mutual-knn" or args.k != SET["k"]:
         suffix += f"_{args.residual}_{args.graph}" + (f"_k{args.k}" if args.k != SET["k"] else "")
+    if args.sliding:
+        suffix += f"_sw{args.sliding}"
     if args.grace is not None:
         suffix = f"_m{args.min_patches}g{args.grace}"
     args.out = args.out or str(ROOT / "data" / "topology" / f"{args.market.lower()}_zigzag{suffix}.pkl")
@@ -172,17 +203,24 @@ def main():
     if args.grace is not None:
         args.base = args.base or str(ROOT / "data" / "topology" / f"{args.market.lower()}_zigzag.pkl")
         return recent(args, ret)
-    started, days, groups, images = time.time(), [], [], []
+    started, days, groups, images, fulls, locals_ = time.time(), [], [], [], [], []
+    extra = (SET["window"] // SET["patches"]) * (args.sliding - 1) if args.sliding else 0
     with Pool(args.processes) as pool:
-        jobs = ((v, t, d, args.setting) for v, t, d in tasks(ret))
+        jobs = ((v, t, d, args.setting) for v, t, d in tasks(ret, extra))
         for i, (day, g, img) in enumerate(pool.imap(one_day, jobs, chunksize=8)):
+            if args.sliding:
+                img, full, local = img
+                fulls.append(full); locals_.append(local)
             days.append(day); groups.append(g); images.append(img)
             if i % 250 == 0:
                 print(f"{day}: {len(g)} hyperedges ({time.time() - started:.0f}s)", flush=True)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, "wb") as f:
-        pickle.dump(dict(days=days, groups=groups, images=np.stack(images), settings=args.setting), f)
+        record = dict(days=days, groups=groups, images=np.stack(images), settings=args.setting)
+        if args.sliding:   # days x 2 x G x G and days x patches x 2 x g x g (H0, H1 channels)
+            record.update(global_images=np.stack(fulls), sliding_images=np.stack(locals_))
+        pickle.dump(record, f, protocol=4)
     sizes = [len(g) for gs in groups for g in gs]
     print(f"wrote {out}: {len(days)} days ({days[0]} to {days[-1]}), "
           f"{np.mean([len(g) for g in groups]):.1f} hyperedges/day, mean size {np.mean(sizes):.1f}, "

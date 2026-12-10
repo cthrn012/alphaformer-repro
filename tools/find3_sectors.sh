@@ -9,8 +9,12 @@
 #   find3      FinD3 with its prior hypergraph and EHA (the baseline)
 #   zig_mean   ZigHGNN, topology from market-removed returns (--residual mean, mutual k-NN, k = 2)
 #   zig_none   ZigHGNN, topology from raw returns (ablation: no market removal)
-# Topology files: data/topology/<sector>_zigzag_<residual>_mutual-knn_k2.pkl
-# (tools/topology_hypergraphs.py --market <SECTOR> --residual <residual> --k 2).
+#   zig_mean_global | zig_mean_sliding | zig_mean_both
+#              ZigHGNN (mean residual) with the CNN topology encoder: whole-window image (30 x 30)
+#              -> CNN -> ExpandMLP to 15 patches; per-patch 5-patch sliding images (10 x 10) -> CNN;
+#              or both, each read by a GRU over the 15 patches (models/topo_hg.py)
+# Topology files: data/topology/<sector>_zigzag_<residual>_mutual-knn_k2[_sw5].pkl
+# (tools/topology_hypergraphs.py --market <SECTOR> --residual <residual> --k 2 [--sliding 5]).
 # Runs land in runs/find3_<SECTOR>[_zig_<residual>]_s<seed>_<time>/; score with
 # tools/score_find3_daily.py. Only GPUs 0 and 1 are ours on the lab server.
 set -uo pipefail
@@ -29,9 +33,13 @@ run_one() {   # sector model seed gpu
   if [ "$model" = find3 ]; then
     GPU=$gpu SEED=$seed ITR=1 bash tools/find3_run.sh "$sec"
   else
-    local res=${model#zig_} low=$(echo "$sec" | tr 'A-Z' 'a-z')
-    GPU=$gpu SEED=$seed ITR=1 TOPO=1 TOPO_TAG=$model \
-      TOPO_FILE=data/topology/${low}_zigzag_${res}_mutual-knn_k2.pkl bash tools/find3_run.sh "$sec"
+    local spec=${model#zig_} low=$(echo "$sec" | tr 'A-Z' 'a-z')
+    local res=${spec%%_*} mode=flat file
+    [ "$spec" != "$res" ] && mode=${spec#*_}
+    file=data/topology/${low}_zigzag_${res}_mutual-knn_k2.pkl
+    [ "$mode" != flat ] && file=data/topology/${low}_zigzag_${res}_mutual-knn_k2_sw5.pkl
+    GPU=$gpu SEED=$seed ITR=1 TOPO=1 TOPO_TAG=$model TOPO_MODE=$mode TOPO_FILE=$file \
+      bash tools/find3_run.sh "$sec"
   fi
 }
 worker() {   # GPU, then every n-th job
