@@ -23,6 +23,10 @@ days t-4..t, so a group does not vanish the first day one patch misses it; group
 kept as they were (no merging). Topology images are copied unchanged. On the S&P 500 this
 cuts the daily churn of hyperedges from 0.96 to 0.25. Writes <market>_zigzag_linger5.pkl.
 
+--residual none|mean|beta, --graph mutual-knn|knn|threshold: how the patch graphs are built
+(market removal before correlations; graph rule). Non-default choices add _<residual>_<graph>
+to the file name. --market SEMI|SOFT|HARD|UTIL: a sector universe (find3_prep_sp500.SECTORS).
+
 --min-patches M --grace R: hyperedges from edges with a run of >= M consecutive patches
 that ended at most R patches before the latest (tools/tradeoff_sweep.py: R = 14, the
 default rule, keeps old groups until they leave the window and adapts ~45 days slower
@@ -42,34 +46,37 @@ import numpy as np
 import pandas as pd
 
 import zigzag_prototype as zp
+from find3_prep_sp500 import SECTORS
 
 ROOT = Path(__file__).resolve().parent.parent
-SET = dict(window=120, patches=15, corr_window=40, k=5, mutual=True, min_patches=5)
+SET = dict(window=120, patches=15, corr_window=40, k=5, mutual=True, min_patches=5,
+           residual="none", graph="mutual-knn", threshold=0.4)
+
+
+def graphs_of(values, setting=SET):
+    return zp.patch_graphs(values, setting["window"], setting["patches"], setting["corr_window"],
+                           setting["k"], setting["graph"], setting["residual"], setting["threshold"])
 
 
 def one_day(args):
-    values, tickers, day = args
-    step = SET["window"] // SET["patches"]
-    ends = [SET["corr_window"] - 1 + step * (p + 1) for p in range(SET["patches"])]
-    graphs = [zp.knn_edges(values[e - SET["corr_window"] + 1:e + 1], SET["k"], SET["mutual"]) for e in ends]
+    values, tickers, day, setting = args
+    graphs = graphs_of(values, setting)
     (h0, h1), _, last = zp.zigzag(graphs, len(tickers))
-    groups = [[tickers[i] for i in g] for g in zp.hyperedges(graphs, SET["min_patches"])]
+    groups = [[tickers[i] for i in g] for g in zp.hyperedges(graphs, setting["min_patches"])]
     image = np.concatenate([zp.persistence_image(h0, last).ravel(), zp.persistence_image(h1, last).ravel()])
     return day, groups, image.astype(np.float32)
 
 
 def recent_day(args):
-    values, tickers, day, m, grace = args
-    step = SET["window"] // SET["patches"]
-    ends = [SET["corr_window"] - 1 + step * (p + 1) for p in range(SET["patches"])]
-    graphs = [zp.knn_edges(values[e - SET["corr_window"] + 1:e + 1], SET["k"], SET["mutual"]) for e in ends]
+    values, tickers, day, m, grace, setting = args
+    graphs = graphs_of(values, setting)
     return day, [[tickers[i] for i in g] for g in zp.components(zp.recent_edges(graphs, m, grace))]
 
 
 def recent(args, ret):
     with open(args.base, "rb") as f:
         base = pickle.load(f)
-    jobs = ((v, t, d, args.min_patches, args.grace) for v, t, d in tasks(ret))
+    jobs = ((v, t, d, args.min_patches, args.grace, args.setting) for v, t, d in tasks(ret))
     with Pool(args.processes) as pool:
         found = dict(pool.imap(recent_day, jobs, chunksize=16))
     groups = [found[d] for d in base["days"]]
@@ -126,7 +133,14 @@ def rsr_returns(market):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--market", choices=["SP500", "NASDAQ", "NYSE"], default="SP500")
+    parser.add_argument("--market", choices=["SP500", "NASDAQ", "NYSE", *SECTORS], default="SP500",
+                        help="sector markets (SEMI, SOFT, HARD, UTIL) use the S&P 500 returns of their stocks")
+    parser.add_argument("--residual", choices=["none", "mean", "beta"], default=SET["residual"],
+                        help="market removal before correlations (zigzag_prototype.market_residual)")
+    parser.add_argument("--graph", choices=["mutual-knn", "knn", "threshold"], default=SET["graph"],
+                        help="patch graph rule")
+    parser.add_argument("--k", type=int, default=SET["k"])
+    parser.add_argument("--threshold", type=float, default=SET["threshold"])
     parser.add_argument("--returns", default=str(zp.RETURNS), help="S&P 500 returns table")
     parser.add_argument("--out", default=None, help="default data/topology/<market>_zigzag.pkl")
     parser.add_argument("--processes", type=int, default=8)
@@ -138,8 +152,17 @@ def main():
     parser.add_argument("--grace", type=int, default=None,
                         help="runs must end at most R patches before the latest (writes _m<M>g<R>)")
     args = parser.parse_args()
-    ret = pd.read_parquet(args.returns) if args.market == "SP500" else rsr_returns(args.market)
+    args.setting = dict(SET, residual=args.residual, graph=args.graph, k=args.k, threshold=args.threshold,
+                        mutual=args.graph == "mutual-knn", min_patches=args.min_patches, market=args.market)
+    if args.market in ("NASDAQ", "NYSE"):
+        ret = rsr_returns(args.market)
+    else:
+        ret = pd.read_parquet(args.returns)
+        if args.market in SECTORS:
+            ret = ret[SECTORS[args.market].split()]
     suffix = f"_linger{args.linger}" if args.linger else ""
+    if args.residual != "none" or args.graph != "mutual-knn" or args.k != SET["k"]:
+        suffix += f"_{args.residual}_{args.graph}" + (f"_k{args.k}" if args.k != SET["k"] else "")
     if args.grace is not None:
         suffix = f"_m{args.min_patches}g{args.grace}"
     args.out = args.out or str(ROOT / "data" / "topology" / f"{args.market.lower()}_zigzag{suffix}.pkl")
@@ -151,14 +174,15 @@ def main():
         return recent(args, ret)
     started, days, groups, images = time.time(), [], [], []
     with Pool(args.processes) as pool:
-        for i, (day, g, img) in enumerate(pool.imap(one_day, tasks(ret), chunksize=8)):
+        jobs = ((v, t, d, args.setting) for v, t, d in tasks(ret))
+        for i, (day, g, img) in enumerate(pool.imap(one_day, jobs, chunksize=8)):
             days.append(day); groups.append(g); images.append(img)
             if i % 250 == 0:
                 print(f"{day}: {len(g)} hyperedges ({time.time() - started:.0f}s)", flush=True)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, "wb") as f:
-        pickle.dump(dict(days=days, groups=groups, images=np.stack(images), settings=SET), f)
+        pickle.dump(dict(days=days, groups=groups, images=np.stack(images), settings=args.setting), f)
     sizes = [len(g) for gs in groups for g in gs]
     print(f"wrote {out}: {len(days)} days ({days[0]} to {days[-1]}), "
           f"{np.mean([len(g) for g in groups]):.1f} hyperedges/day, mean size {np.mean(sizes):.1f}, "

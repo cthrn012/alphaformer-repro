@@ -11,6 +11,8 @@
 #      TOPO_PARTS=both|edges|image for ablations; %V in TOPO_FILE becomes VARIANT, e.g.
 #      TOPO_FILE=data/topology/sp500_static_%V.pkl; TOPO_TAG names the runs, default topo)
 #   TARGET_DAYS=5 ... bash tools/find3_run.sh SP500   # train on the 5-day return (runs tagged _t5)
+#   GPU=0 SEED=0 ITR=1 bash tools/find3_run.sh SEMI   # sector universes SEMI|SOFT|HARD|UTIL
+#     (find3_prep_sp500.py --sectors; runs tagged _s<SEED>; see tools/find3_sectors.sh)
 #   GPU=0 HORIZON=1 SEED=0 ITR=1 BATCH=64 bash tools/find3_run.sh SEMIS5M   # 5-min semis, 1 bar ahead
 #   (25x more samples than daily data, so a larger batch: same cost per batch, fewer batches)
 # The authors' script repeats one seed (ITR runs with seed 2025). For the semis runs,
@@ -32,7 +34,7 @@ if [ "$MARKET" = NYSE ]; then E_LAYERS=1; BATCH=${BATCH:-1}; else E_LAYERS=2; BA
 # NASDAQ/NYSE from tools/find3_prep.py; SP500 from tools/find3_prep_sp500.py;
 # SEMIS5M from tools/find3_prep_semis.py (intraday: needs HORIZON = bars ahead, 1/3/12)
 case "$MARKET" in
-  SP500|SEMIS5M) ROOT_PATH=$DATA_DIR/find3/$MARKET ;;
+  SP500|SEMIS5M|SEMI|SOFT|HARD|UTIL) ROOT_PATH=$DATA_DIR/find3/$MARKET ;;
   *) ROOT_PATH=$DATA_DIR/find3/NASDAQ_NYSE ;;
 esac
 if [ "$SCALING" = train ]; then ROOT_PATH=${ROOT_PATH}_leakfree; fi
@@ -54,6 +56,7 @@ else EXTRA_TOPO=""; fi
 [ "$SCALING" = train ] && TAG=${TAG}_leakfree
 [ "$TARGET_DAYS" -gt 0 ] && TAG=${TAG}_t${TARGET_DAYS}
 [ -n "$VARIANT" ] && TAG=${TAG}_${VARIANT}_s${SEED}
+case "$MARKET" in SEMI|SOFT|HARD|UTIL) TAG=${TAG}_s${SEED} ;; esac
 # Intraday runs: the per-epoch test loss is only printed and costs a third of an epoch.
 EXTRA=""; [ "$HORIZON" -gt 0 ] && EXTRA="--skip_test_loss"
 # Several runs share the server's CPUs; FinD3's scan is CPU-bound on small models.
@@ -71,5 +74,5 @@ CUDA_VISIBLE_DEVICES=$GPU ../../.venv-find3/bin/python -u run.py --graph \
   --d_model 24 --patch_len 8 --stride 8 --dropout 0.3 --VPT_mode 0 --ATSP_solver SA \
   --train_epochs $EPOCHS --patience 10 --batch_size $BATCH --learning_rate 0.00015 \
   --gpu 0 --alpha 9 --gum_bais 5 --n_heads 4 --hidden_dim 48 --loss rank --market $MARKET \
-  --decomp 1 --kernel_size 15 --k 10 --ltedge 2048 --share_emb 1 \
+  --decomp 1 --kernel_size 15 --k 10 --ltedge ${LTEDGE:-2048} --share_emb 1 \
   --checkpoints "$OUT/checkpoints" --results "$OUT/results" 2>&1 | tee "$OUT/stdout.log"

@@ -20,6 +20,7 @@ each group with the first. Writes results/find3_daily_scored.csv.
 """
 import argparse
 import glob
+import re
 import json
 from pathlib import Path
 
@@ -108,6 +109,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("runs", nargs="+")
     parser.add_argument("--out", default=str(ROOT / "results" / "find3_daily_scored.csv"))
+    parser.add_argument("--pool-seeds", action="store_true",
+                        help="group runs by model id without its _s<seed> suffix (sector runs)")
     args = parser.parse_args()
     runs = sorted(r for pattern in args.runs for r in glob.glob(pattern))
     rows, cache = [], {}
@@ -121,7 +124,8 @@ def main():
             tickers, close, test_index, trade_dates = cache[key]
             pred = np.load(setting / "pred.npy")[:, :, 0].T          # stocks x samples
             ret, mask = targets(close, test_index, trade_dates, int(cfg["seq_len"]), pred.shape[1])
-            row = dict(group=cfg["model_id"], run=Path(run).name, setting=setting.name[-1],
+            group = re.sub(r"_s\d+$", "", cfg["model_id"]) if args.pool_seeds else cfg["model_id"]
+            row = dict(group=group, run=Path(run).name, setting=setting.name[-1],
                        **score(pred, ret, mask))
             rows.append(row)
             print(f"{row['group']:16s} {row['run']}/{row['setting']}: Rank IC {row['rank_ic']:+.4f} "

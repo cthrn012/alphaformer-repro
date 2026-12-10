@@ -66,6 +66,52 @@ def knn_edges(window, k, mutual=False):
     return {(min(i, j), max(i, j)) for i, j in edges}
 
 
+def market_residual(window, mode="none"):
+    """Remove the market from a (days x stocks) return window before correlations.
+    none: unchanged. mean: subtract the universe's average return each day.
+    beta: regress each stock on that average over the window (past days only) and keep
+    the residual, so a high-beta stock is not linked to others just for overreacting."""
+    if mode == "none":
+        return window
+    m = window.mean(axis=1, keepdims=True)
+    if mode == "mean":
+        return window - m
+    if mode == "beta":
+        mc, wc = m - m.mean(), window - window.mean(axis=0, keepdims=True)
+        beta = (mc * wc).sum(axis=0) / max(float((mc ** 2).sum()), 1e-12)
+        return wc - mc * beta
+    raise ValueError(f"unknown residual mode {mode}")
+
+
+def threshold_edges(window, threshold):
+    """Edges {i, j} with correlation >= threshold."""
+    with np.errstate(invalid="ignore", divide="ignore"):
+        c = np.nan_to_num(np.corrcoef(window.T), nan=-1.0)
+    i, j = np.where(np.triu(c, 1) >= threshold)
+    return set(zip(i.tolist(), j.tolist()))
+
+
+def build_graph(window, graph="mutual-knn", k=5, threshold=0.4):
+    """One patch graph: mutual-knn (paper), knn, or threshold on correlation."""
+    if graph == "mutual-knn":
+        return knn_edges(window, k, mutual=True)
+    if graph == "knn":
+        return knn_edges(window, k, mutual=False)
+    if graph == "threshold":
+        return threshold_edges(window, threshold)
+    raise ValueError(f"unknown graph rule {graph}")
+
+
+def patch_graphs(values, window=120, patches=15, corr_window=40, k=5, graph="mutual-knn",
+                 residual="none", threshold=0.4):
+    """The P patch graphs of a (window + corr_window) x stocks return block; each uses the
+    corr_window days ending at its patch's last day, with the market removed per window."""
+    step = window // patches
+    ends = [corr_window - 1 + step * (p + 1) for p in range(patches)]
+    return [build_graph(market_residual(values[e - corr_window + 1:e + 1], residual), graph, k, threshold)
+            for e in ends]
+
+
 def triangles(edges):
     adj = {}
     for i, j in edges:
@@ -189,15 +235,31 @@ def main():
     parser.add_argument("--k", type=int, default=5)
     parser.add_argument("--min-patches", type=int, default=5)
     parser.add_argument("--limit", type=int, default=0, help="only the first N days (timing)")
-    parser.add_argument("--residual", action="store_true",
-                        help="subtract the cross-sectional mean return each day (removes the market)")
-    parser.add_argument("--mutual", action="store_true", help="keep only mutual k-nearest neighbours")
+    parser.add_argument("--residual", choices=["none", "mean", "beta"], default="none",
+                        help="market removal before correlations (see market_residual)")
+    parser.add_argument("--graph", choices=["mutual-knn", "knn", "threshold"], default=None,
+                        help="patch graph rule (default: mutual-knn with --mutual, else knn)")
+    parser.add_argument("--threshold", type=float, default=0.4, help="correlation cut for --graph threshold")
+    parser.add_argument("--mutual", action="store_true", help="same as --graph mutual-knn")
+    parser.add_argument("--tickers", default="", help="space/comma-separated universe (default: all stocks)")
+    parser.add_argument("--labels", default="GICS Sector",
+                        help="purity labels: a gics.csv column, or 'file:<csv with Symbol,label>'")
+    parser.add_argument("--end", default=None, help="last day (default: last in the returns table)")
+    parser.add_argument("--out", default=str(ROOT / "results" / "zigzag_prototype.csv"))
     args = parser.parse_args()
     if args.build_returns:
         return build_returns()
     ret = pd.read_parquet(args.returns)
-    gics = pd.read_csv(args.gics).set_index("Symbol")["GICS Sector"]
+    if args.tickers:
+        ret = ret[args.tickers.replace(",", " ").split()]
+    graph_rule = args.graph or ("mutual-knn" if args.mutual else "knn")
+    if args.labels.startswith("file:"):
+        gics = pd.read_csv(args.labels[5:]).set_index("Symbol").iloc[:, 0]
+    else:
+        gics = pd.read_csv(args.gics).set_index("Symbol")[args.labels]
     dates = ret.index[ret.index >= pd.Timestamp(args.start)]
+    if args.end:
+        dates = dates[dates <= pd.Timestamp(args.end)]
     if args.days == "monthly":
         days = pd.Series(dates, index=dates).groupby(dates.to_period("M")).max().tolist()
     else:
@@ -212,10 +274,8 @@ def main():
         hist = ret.iloc[t - args.window - args.corr_window + 1:t + 1]
         hist = hist.loc[:, hist.notna().all()]               # stocks with full history
         values, tickers = hist.to_numpy(), hist.columns
-        if args.residual:
-            values = values - values.mean(axis=1, keepdims=True)
-        ends = [args.corr_window - 1 + step * (p + 1) for p in range(args.patches)]
-        graphs = [knn_edges(values[e - args.corr_window + 1:e + 1], args.k, args.mutual) for e in ends]
+        graphs = patch_graphs(values, args.window, args.patches, args.corr_window, args.k, graph_rule,
+                              args.residual, args.threshold)
         t0 = time.time()
         (h0, h1), n_simplices, last = zigzag(graphs, len(tickers))
         seconds = time.time() - t0
@@ -226,16 +286,19 @@ def main():
         row = dict(day=str(day.date()), stocks=len(tickers), simplices=n_simplices,
                    zigzag_s=round(seconds, 2), h0_bars=len(h0), h0_long=int((life0 >= last / 2).sum()),
                    h1_bars=len(h1), h1_long=int((life1 >= 4).sum()), h1_mean_life=life1.mean() if len(h1) else 0,
+                   edges_per_patch=np.mean([len(g) for g in graphs]),
                    hyperedges=len(groups), hyperedge_size=np.mean([len(g) for g in groups]) if groups else 0,
+                   covered=sum(len(g) for g in groups) / len(tickers),
                    largest=max((len(g) for g in groups), default=0),
                    sector_purity=pure, random_purity=rand)
         rows.append(row)
         images[row["day"]] = np.stack([persistence_image(h0, last), persistence_image(h1, last)])
         print(" ".join(f"{k}={v:.2f}" if isinstance(v, float) else f"{k}={v}" for k, v in row.items()), flush=True)
     table = pd.DataFrame(rows)
-    out = ROOT / "results" / "zigzag_prototype.csv"
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
     table.to_csv(out, index=False)
-    np.savez_compressed(ROOT / "results" / "zigzag_images.npz", **images)
+    np.savez_compressed(out.with_name(out.stem.replace("zigzag_prototype", "zigzag_images") + ".npz"), **images)
     print("\nsummary (mean over days):")
     print(table.drop(columns="day").mean().round(3).to_string())
     print(f"wrote {out} and results/zigzag_images.npz")
