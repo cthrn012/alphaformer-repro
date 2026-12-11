@@ -170,6 +170,11 @@ def main():
                              "ending at each patch, (SW*2) x (SW*2) pixels) and the global image at one "
                              "pixel per step ((2P) x (2P)); writes <name>_sw<SW>.pkl. Z-GCNETs uses SW = 5")
     parser.add_argument("--returns", default=str(zp.RETURNS), help="S&P 500 returns table")
+    parser.add_argument("--source", choices=["yahoo", "crsp"], default="yahoo",
+                        help="sector markets: yahoo (today's members) or crsp (members as of --asof "
+                             "from tools/wrds_sectors.py, delisted stocks included; file <market>_crsp_...)")
+    parser.add_argument("--asof", default="2020-12-31", help="--source crsp: universe date")
+    parser.add_argument("--crsp", default=str(ROOT / "data" / "crsp"), help="tools/wrds_sectors.py output")
     parser.add_argument("--out", default=None, help="default data/topology/<market>_zigzag.pkl")
     parser.add_argument("--processes", type=int, default=8)
     parser.add_argument("--linger", type=int, default=0,
@@ -183,7 +188,15 @@ def main():
     args.setting = dict(SET, residual=args.residual, graph=args.graph, k=args.k, threshold=args.threshold,
                         mutual=args.graph == "mutual-knn", min_patches=args.min_patches, market=args.market,
                         sliding=args.sliding)
-    if args.market in ("NASDAQ", "NYSE"):
+    if args.source == "crsp":
+        if args.market not in SECTORS:
+            parser.error("--source crsp is for the sector markets")
+        tag = args.asof.replace("-", "")
+        members = pd.read_csv(Path(args.crsp) / f"members_{tag}.csv", dtype={"ticker": str})
+        ret = pd.read_parquet(Path(args.crsp) / f"returns_{tag}.parquet")
+        ret = ret[list(members.loc[members["sector"] == args.market, "ticker"])]
+        args.setting.update(source="crsp", asof=args.asof)
+    elif args.market in ("NASDAQ", "NYSE"):
         ret = rsr_returns(args.market)
     else:
         ret = pd.read_parquet(args.returns)
@@ -196,7 +209,8 @@ def main():
         suffix += f"_sw{args.sliding}"
     if args.grace is not None:
         suffix = f"_m{args.min_patches}g{args.grace}"
-    args.out = args.out or str(ROOT / "data" / "topology" / f"{args.market.lower()}_zigzag{suffix}.pkl")
+    name = args.market.lower() + ("_crsp" if args.source == "crsp" else "")
+    args.out = args.out or str(ROOT / "data" / "topology" / f"{name}_zigzag{suffix}.pkl")
     if args.linger:
         args.base = args.base or str(ROOT / "data" / "topology" / f"{args.market.lower()}_zigzag.pkl")
         return linger(args)

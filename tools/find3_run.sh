@@ -15,6 +15,8 @@
 #   TARGET_DAYS=5 ... bash tools/find3_run.sh SP500   # train on the 5-day return (runs tagged _t5)
 #   GPU=0 SEED=0 ITR=1 bash tools/find3_run.sh SEMI   # sector universes SEMI|SOFT|HARD|UTIL
 #     (find3_prep_sp500.py --sectors; runs tagged _s<SEED>; see tools/find3_sectors.sh)
+#   SOURCE=crsp ... bash tools/find3_run.sh SEMI   # point-in-time universe data/find3/SEMI_crsp
+#     (find3_prep_sp500.py --sectors --source crsp; runs tagged SEMI_crsp_...)
 #   GPU=0 HORIZON=1 SEED=0 ITR=1 BATCH=64 bash tools/find3_run.sh SEMIS5M   # 5-min semis, 1 bar ahead
 #   (25x more samples than daily data, so a larger batch: same cost per batch, fewer batches)
 # The authors' script repeats one seed (ITR runs with seed 2025). For the semis runs,
@@ -39,13 +41,16 @@ case "$MARKET" in
   SP500|SEMIS5M|SEMI|SOFT|HARD|UTIL) ROOT_PATH=$DATA_DIR/find3/$MARKET ;;
   *) ROOT_PATH=$DATA_DIR/find3/NASDAQ_NYSE ;;
 esac
+SOURCE=${SOURCE:-yahoo}
+if [ "$SOURCE" = crsp ]; then ROOT_PATH=${ROOT_PATH}_crsp; fi
 if [ "$SCALING" = train ]; then ROOT_PATH=${ROOT_PATH}_leakfree; fi
 # another data folder of the same market, e.g. SP500_test2019 from find3_rolling_prep.sh
 if [ -n "$VARIANT" ]; then ROOT_PATH=${ROOT_PATH}_${VARIANT}; fi
 if [ "$MARKET" = SEMIS5M ] && [ "$HORIZON" -lt 1 ]; then
   echo "SEMIS5M needs HORIZON=1, 3 or 12 (bars of 5 minutes)" >&2; exit 1
 fi
-TAG=$MARKET; [ "$HORIZON" -gt 0 ] && TAG=${MARKET}_h${HORIZON}_s${SEED}
+TAG=$MARKET; [ "$SOURCE" = crsp ] && TAG=${MARKET}_crsp
+[ "$HORIZON" -gt 0 ] && TAG=${MARKET}_h${HORIZON}_s${SEED}
 if [ -n "$TOPO" ]; then
   TOPO_FILE=${TOPO_FILE:-$DATA_DIR/topology/$(echo "$MARKET" | tr 'A-Z' 'a-z')_zigzag.pkl}
   TOPO_FILE=${TOPO_FILE//%V/$VARIANT}
