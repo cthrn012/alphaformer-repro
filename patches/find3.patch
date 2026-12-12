@@ -1,5 +1,5 @@
 diff --git a/data_provider/data_factory.py b/data_provider/data_factory.py
-index cff4782..e9cbcff 100644
+index cff4782..5e71746 100644
 --- a/data_provider/data_factory.py
 +++ b/data_provider/data_factory.py
 @@ -2,7 +2,8 @@ import torch
@@ -12,6 +12,15 @@ index cff4782..e9cbcff 100644
  from data_provider.uea import collate_fn
  from torch.utils.data import DataLoader
  
+@@ -37,7 +38,7 @@ def data_provider(args, flag):
+     else:
+         timeenc = 2
+ 
+-    if flag == 'test':
++    if flag == 'test' or flag == getattr(args, 'pred_split', 'test'):   # predicting: keep day order
+         shuffle_flag = False
+         drop_last = True
+         if args.task_name == 'anomaly_detection' or args.task_name == 'classification' or args.task_name == 'long_term_forecast':
 @@ -172,7 +173,10 @@ def data_provider(args, flag):
                  features=args.features,
                  target=args.target,
@@ -187,7 +196,7 @@ index 63c1b2b..088cdab 100644
          self.model = self._build_model().to(self.device)
  
 diff --git a/exp/exp_long_term_forecasting.py b/exp/exp_long_term_forecasting.py
-index e70d633..db248ff 100644
+index e70d633..69724bb 100644
 --- a/exp/exp_long_term_forecasting.py
 +++ b/exp/exp_long_term_forecasting.py
 @@ -182,9 +182,13 @@ class Exp_Long_Term_Forecast(Exp_Basic):
@@ -227,6 +236,27 @@ index e70d633..db248ff 100644
  
                  print("Epoch: {0}, Steps: {1} | Train Loss: {2:.7f} Vali Loss: {3:.7f} Test Loss: {4:.7f}".format(
                      epoch + 1, train_steps, train_loss, vali_loss, test_loss))
+@@ -287,7 +293,8 @@ class Exp_Long_Term_Forecast(Exp_Basic):
+     def test(self, setting, test=0):
+         total_start_time = time.time()
+ 
+-        test_data, test_loader = self._get_data(flag='test')
++        split = getattr(self.args, 'pred_split', 'test')   # 'val': score the validation year
++        test_data, test_loader = self._get_data(flag=split)
+ 
+         if test:
+             print('loading model')
+@@ -376,6 +383,10 @@ class Exp_Long_Term_Forecast(Exp_Basic):
+         print('test shape:', preds_calc.shape, trues_calc.shape, masks_calc.shape)
+         perf = evaluate_topk(preds_calc, trues_calc, masks_calc)  # 返回技术指标[mse,ndcg_score_top5,btl5(累计收益率),sharpe5(夏普比率)]
+ 
++        if split != 'test':   # validation predictions only; leave the test files untouched
++            print(f'{split.capitalize()} performance:', perf)
++            np.save(folder_path + f'/pred_{split}.npy', preds)
++            return perf
+         print('Test preformance:', perf)
+         with open(folder_path + "/result_long_term_forecast.txt", 'a') as f:
+             # f.write(setting + "  \n")
 diff --git a/layers/cubessm/__init__.py b/layers/cubessm/__init__.py
 index 4d65262..ff915ef 100644
 --- a/layers/cubessm/__init__.py
@@ -551,7 +581,7 @@ index 0000000..ff657c4
 +                h = norm(h + self.drop(self.act(msg)))
 +        return z + self.out(h).reshape(bs, stocks, feats, d)
 diff --git a/run.py b/run.py
-index 13baf8e..781299b 100644
+index 13baf8e..6879299 100644
 --- a/run.py
 +++ b/run.py
 @@ -3,7 +3,10 @@ import os
@@ -587,3 +617,42 @@ index 13baf8e..781299b 100644
  
      parser.add_argument('--max_pred_len', type=int, default=-1, help='prediction sequence length')
      parser.add_argument('--seasonal_patterns', type=str, default='Monthly', help='subset for M4')
+@@ -142,10 +159,37 @@ if __name__ == '__main__':
+     parser.add_argument('--alpha', type=float, default=9, help='alpha in loss')
+     parser.add_argument('--lamb', type=float, default=0.01, help='lambda in loss')
+     parser.add_argument('--intra', type=int, default=0, help='for ablation')
++    parser.add_argument('--pred_split', type=str, default='test', choices=['test', 'val'],
++                        help='with --is_training 0: predict this split from the saved checkpoint '
++                             '(val writes pred_val.npy next to pred.npy)')
++    parser.add_argument('--from_args', type=str, default='',
++                        help="a finished run's results/<setting>/args.txt: reuse all its settings "
++                             "(is_training, pred_split and from_args come from the command line)")
+     args = parser.parse_args()
++    if args.from_args:   # rebuild a finished run's configuration to reload its checkpoint
++        import ast
++        saved = dict(line.split(' : ', 1) for line in open(args.from_args).read().splitlines() if ' : ' in line)
++        for action in parser._actions:
++            key = action.dest
++            if key not in saved or key in ('is_training', 'pred_split', 'from_args', 'help'):
++                continue
++            value = saved[key]
++            if value == 'None':
++                value = None
++            elif value.startswith('['):   # nargs lists, e.g. [128, 128]
++                value = ast.literal_eval(value)
++            elif action.type is str:
++                pass
++            elif value in ('True', 'False'):
++                value = value == 'True'
++            elif action.type is not None:
++                value = action.type(value)
++            else:
++                value = ast.literal_eval(value)
++            setattr(args, key, value)
+     args.use_gpu = True if torch.cuda.is_available() and args.use_gpu else False
+     # args.use_gpu = False
+-    if args.iters_per_epoch is not None:
++    if isinstance(args.iters_per_epoch, str):
+         args.iters_per_epoch = eval(args.iters_per_epoch)
+ 
+     if args.use_gpu and args.use_multi_gpu:
